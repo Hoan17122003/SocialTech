@@ -63,8 +63,8 @@ public sealed class ChatHub : Hub
     public static string BuildUserGroupName(string userId) => $"user:{userId}";
 
     // Định dạng tên group theo Conversation Key (ví dụ: "conversation:direct:1:3" hoặc "conversation:community:10")
-    public static string BuildConversationGroupName(string conversationKey)
-        => $"conversation:{conversationKey.Trim()}";
+    public static string BuildConversationGroupName(Guid conversationKey)
+        => $"conversation:{conversationKey}";
 
     /// <summary>
     /// Lấy danh sách cuộc hội thoại hiện có của người dùng (Inbox).
@@ -79,12 +79,12 @@ public sealed class ChatHub : Hub
     /// Lấy lịch sử tin nhắn của một cuộc hội thoại (lấy từ Cassandra).
     /// </summary>
     public Task<IReadOnlyList<ChatMessageDto>> GetMessages(
-        string conversationKey,
+        Guid conversationKey,
         int take = 50,
         DateTimeOffset? beforeUtc = null)
     {
         var userId = ParseCurrentUserId();
-        var getMessages =  _chatPort.GetMessagesAsync(userId, conversationKey, take, beforeUtc, Context.ConnectionAborted);
+        var getMessages = _chatPort.GetMessagesAsync(userId, conversationKey, take, beforeUtc, Context.ConnectionAborted);
         return getMessages;
     }
 
@@ -96,16 +96,16 @@ public sealed class ChatHub : Hub
     public async Task<ChatSendResult> SendDirectMessage(SendDirectMessageRequest request)
     {
         var userId = ParseCurrentUserId();
-        
+
         // 1. Lưu tin nhắn vào Cassandra và cập nhật trạng thái hội thoại trong MySQL
         var result = await _chatPort.SendDirectMessageAsync(userId, request, Context.ConnectionAborted);
-        
+
         // 2. Tham gia group của cuộc hội thoại để nhận các tin nhắn tiếp theo
         await Groups.AddToGroupAsync(
             Context.ConnectionId,
             BuildConversationGroupName(result.ConversationKey),
             Context.ConnectionAborted);
-            
+
         return result;
     }
 
@@ -116,16 +116,16 @@ public sealed class ChatHub : Hub
     public async Task<ChatSendResult> SendCommunityMessage(SendCommunityMessageRequest request)
     {
         var userId = ParseCurrentUserId();
-        
+
         // 1. Lưu tin nhắn vào Cassandra và cập nhật trạng thái hội thoại trong MySQL
         var result = await _chatPort.SendCommunityMessageAsync(userId, request, Context.ConnectionAborted);
-        
+
         // 2. Đưa connection vào group của hội thoại nhóm
         await Groups.AddToGroupAsync(
             Context.ConnectionId,
             BuildConversationGroupName(result.ConversationKey),
             Context.ConnectionAborted);
-            
+
         return result;
     }
 
@@ -139,7 +139,7 @@ public sealed class ChatHub : Hub
     /// <summary>
     /// Đăng ký lắng nghe sự kiện của một cuộc hội thoại cụ thể (Join vào room SignalR).
     /// </summary>
-    public async Task JoinConversation(string conversationKey)
+    public async Task JoinConversation(Guid conversationKey)
     {
         var userId = ParseCurrentUserId();
         // Kiểm tra quyền truy cập cuộc hội thoại trước khi cho phép join group
@@ -153,7 +153,7 @@ public sealed class ChatHub : Hub
     /// <summary>
     /// Rời khỏi phòng lắng nghe sự kiện của cuộc hội thoại.
     /// </summary>
-    public Task LeaveConversation(string conversationKey)
+    public Task LeaveConversation(Guid conversationKey)
     {
         return Groups.RemoveFromGroupAsync(
             Context.ConnectionId,

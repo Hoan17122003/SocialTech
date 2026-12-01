@@ -18,7 +18,7 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
         if (!response.IsValid) throw new InvalidOperationException(response.OriginalException?.Message ?? "Elasticsearch indexing failed.");
     }
 
-    public async Task<IReadOnlyList<ChatMessage>> SearchAsync(string conversationKey, string query, int take, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ChatMessage>> SearchAsync(Guid conversationKey, string query, int take, CancellationToken cancellationToken = default)
     {
         await EnsureIndexAsync(cancellationToken);
         var response = await _client.SearchAsync<ChatMessageElasitcsearch>(s => s.Index(IndexName).Size(Math.Clamp(take, 1, 100)).Query(q => q.Bool(b => b.Filter(f => f.Term(t => t.Field(x => x.ConversationId).Value(conversationKey)), f => f.Term(t => t.Field(x => x.IsDeleted).Value(false))).Must(m => m.Match(x => x.Field(f => f.Content).Query(query))))), cancellationToken);

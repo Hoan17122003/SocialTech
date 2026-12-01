@@ -6,7 +6,7 @@ public record RequestSetNickName(
     [param: FromBody]
     [param: Required]                 // bắt buộc có giá trị
     [param: StringLength(50)]         // giới hạn độ dài
-    string ConversationKey,
+    Guid ConversationKey,
 
     [param: FromBody]
     // [param: Required]

@@ -5,7 +5,7 @@ namespace SocialBackEnd.Domain.Entities;
 public sealed class ChatConversation : EntityBase
 {
     public Guid PublicId { get; private set; }
-    public string ConversationKey { get; private set; } = string.Empty; // Todo : Cân nhắc bỏ!
+    public Guid ConversationKey { get; private set; }
     public ChatConversationKind Kind { get; private set; }
     public int CreatedByUserId { get; private set; }
     public int? CommunityId { get; private set; }
@@ -43,7 +43,7 @@ public sealed class ChatConversation : EntityBase
             DirectUserLowId = lowId,
             DirectUserHighId = highId
         };
-        conversation.ConversationKey = BuildKey(conversation.PublicId);
+        conversation.ConversationKey = conversation.PublicId;
 
         conversation.Participants.Add(new ChatConversationParticipant { UserId = lowId });
         conversation.Participants.Add(new ChatConversationParticipant { UserId = highId });
@@ -67,7 +67,7 @@ public sealed class ChatConversation : EntityBase
             Title = string.IsNullOrWhiteSpace(title) ? throw new ArgumentException("Community title is required.", nameof(title)) : title.Trim(),
             HasCustomTitle = true
         };
-        conversation.ConversationKey = BuildKey(conversation.PublicId);
+        conversation.ConversationKey = conversation.PublicId;
         return conversation;
     }
 
@@ -85,7 +85,7 @@ public sealed class ChatConversation : EntityBase
             Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
             HasCustomTitle = !string.IsNullOrWhiteSpace(title)
         };
-        conversation.ConversationKey = BuildKey(conversation.PublicId);
+        conversation.ConversationKey = conversation.PublicId;
         foreach (var userId in participants)
             conversation.Participants.Add(new ChatConversationParticipant { UserId = userId });
         return conversation;
@@ -110,5 +110,5 @@ public sealed class ChatConversation : EntityBase
         UpdatedAtUtc = LastMessageAtUtc;
     }
 
-    public static string BuildKey(Guid publicId) => publicId.ToString("N");
+    // public static string BuildKey(Guid publicId) => publicId.ToString("N");
 }

@@ -15,7 +15,7 @@ public sealed class ChatConversationRepository
     }
 
     public Task<ChatConversation?> GetByConversationKeyAsync(
-        string conversationKey,
+        Guid conversationKey,
         CancellationToken cancellationToken = default)
     {
         return DbContext.ChatConversations
@@ -149,7 +149,7 @@ public sealed class ChatConversationRepository
     }
 
     public async Task<bool> CanAccessAsync(
-        string conversationKey,
+        Guid conversationKey,
         int userId,
         CancellationToken cancellationToken = default)
     {
@@ -181,5 +181,30 @@ public sealed class ChatConversationRepository
                             x.UserId == userId &&
                             x.Status == CommunityMemberStatus.Active,
                        cancellationToken);
+    }
+
+    public async Task<bool> UpdateLastMessageIfNewerAsync(
+        Guid conversationKey,
+        string preview,
+        int senderUserId,
+        DateTime sentAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedPreview = string.IsNullOrWhiteSpace(preview)
+            ? string.Empty
+            : preview.Trim();
+        var normalizedUtc = DateTime.SpecifyKind(sentAtUtc, DateTimeKind.Utc);
+
+        var rowsAffected = await DbContext.ChatConversations
+            .Where(x => x.ConversationKey == conversationKey &&
+                        (x.LastMessageAtUtc == null || x.LastMessageAtUtc <= normalizedUtc))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.LastMessagePreview, normalizedPreview)
+                .SetProperty(x => x.LastMessageSenderUserId, senderUserId)
+                .SetProperty(x => x.LastMessageAtUtc, normalizedUtc)
+                .SetProperty(x => x.UpdatedAtUtc, normalizedUtc),
+                cancellationToken);
+
+        return rowsAffected > 0;
     }
 }

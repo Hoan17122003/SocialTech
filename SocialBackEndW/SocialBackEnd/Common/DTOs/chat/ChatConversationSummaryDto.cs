@@ -2,7 +2,7 @@ namespace SocialBackEnd.Common.DTOs.chat;
 
 public sealed record ChatConversationSummaryDto
 {
-    public string ConversationKey { get; init; } = string.Empty;
+    public Guid ConversationKey { get; init; }
     public string ConversationType { get; init; } = string.Empty;
     public Guid? OtherPublicUserId { get; init; }
     public int? CommunityId { get; init; }

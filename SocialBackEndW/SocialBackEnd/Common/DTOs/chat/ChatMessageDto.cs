@@ -4,7 +4,7 @@ namespace SocialBackEnd.Common.DTOs.chat;
 public record ChatMessageDto
 {
     public string MessageId { get; init; } = string.Empty;
-    public string ConversationKey { get; init; } = string.Empty;
+    public Guid ConversationKey { get; init; }
     public string SenderId { get; init; } = string.Empty;
     public Guid SenderPublicId { get; init; }
     public string SenderName { get; init; } = string.Empty;

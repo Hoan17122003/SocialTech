@@ -40,7 +40,7 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
     }
 
     public async Task<IReadOnlyList<ChatMessage>> GetLatestAsync(
-        string conversationKey,
+        Guid conversationKey,
         int take,
         DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default)
@@ -75,7 +75,7 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
     private static ChatMessage MapMessage(Row row)
     {
         var message = ChatMessage.Create(
-            row.GetValue<string>("conversation_key"),
+            row.GetValue<Guid>("conversation_key"),
             row.GetValue<int>("sender_user_id"),
             row.GetValue<string>("content"),
             row.GetValue<string?>("client_message_id"),

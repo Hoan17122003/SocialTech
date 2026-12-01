@@ -9,7 +9,7 @@ public class ChatMessageElasitcsearch
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     [Keyword(Name = "conversation_id")]  // Keyword để lọc chính xác
-    public string ConversationId { get; set; } = string.Empty;
+    public Guid ConversationId { get; set; }
 
     [Keyword(Name = "sender_id")]
     public string SenderId { get; set; } = string.Empty;

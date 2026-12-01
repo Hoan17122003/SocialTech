@@ -67,13 +67,13 @@ public class ArticleAdapterPort : IArticlePort
             Attachments = requestCreateArticle.Attachments
         };
 
-        var validateArticle = await _geminiArticlePort.ValidateArticle(articleValidateParam);
+        // var validateArticle = await _geminiArticlePort.ValidateArticle(articleValidateParam);
 
-        if (!validateArticle)
-        {
-            _logger.LogInformation($"value of validate: {validateArticle}");
-            return Constant.ResponseStatusArticle.BadParamOfArticle;
-        }
+        // if (!validateArticle)
+        // {
+        //     _logger.LogInformation($"value of validate: {validateArticle}");
+        //     return Constant.ResponseStatusArticle.BadParamOfArticle;
+        // }
         await _unitOfWork.BeginTransactionAsync();
         try
         {

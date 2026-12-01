@@ -10,4 +10,5 @@ public interface IApplicationEventPublisher
     Task PublishForgetPasswordEmailRequestedAsync(User user, string resetPasswordLink, CancellationToken cancellationToken = default);
     Task PublishArticleCreatedAsync(ArticleCreatedIntegrationEvent payload, CancellationToken cancellationToken = default);
     Task PublishCommentCreatedAsync(CommentCreatedIntegrationEvent payload, CancellationToken cancellationToken = default);
+    Task PublishChatMessageSentAsync(ChatMessageSentIntegrationEvent payload, CancellationToken cancellationToken = default);
 }

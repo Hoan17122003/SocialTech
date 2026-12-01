@@ -12,7 +12,6 @@ public static class Constant
     public const string ReleativePathRoot = "";
     public static class GeminiConfigModel25Flash
     {
-        public const string Model = "gemini-2.5-flash";
         // tasking easy for model
         public const string SystemInstructionGenerateTopicAttributesForArticle = "You are a helpful assistant for classifying posts that users upload on social media. You will be given a post (including images and content). The classification attributes are concise and detailed to further develop the recommendation feature in the system based on the attributes you classify, so please classify accurately.";
         public const string SystemInstructionGenerateValidateContent = """
@@ -67,7 +66,6 @@ public static class Constant
 
     public static class GeminiConfigModelGemini25Pro
     {
-        public const string Model = "gemini-2.5-pro";
         public const int QuotaCooldownMinutes = 5;
         public const int MaxOutputTokens = 2048;
         public const float Temperature = 0.7f;

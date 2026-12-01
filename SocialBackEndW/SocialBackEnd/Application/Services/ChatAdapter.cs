@@ -15,6 +15,8 @@ using SocialBackEnd.Application.Ports.Outbound.Search;
 using Microsoft.Extensions.Logging;
 using CommunityToolkit.HighPerformance;
 using SocialBackEnd.Common.DTOs.Chat;
+using SocialBackEnd.Application.Ports.Outbound.Events;
+using SocialBackEnd.Common.Events;
 
 namespace SocialBackEnd.Application.Services;
 
@@ -29,6 +31,7 @@ public sealed class ChatAdapter : IChatPort
     private readonly IChatMessageStore _chatMessageStore;
     private readonly IMinioFileStoragePort _minioFileStorage;
     private readonly IChatSearchIndex _chatSearchIndex;
+    private readonly IApplicationEventPublisher _applicationEventPublisher;
     private readonly IChatMessageSideEffectQueue _chatMessageSideEffectQueue;
     private readonly IChatConversationSummaryBuilder _chatConversationSummaryBuilder;
     private readonly ILogger<ChatAdapter> _logger;
@@ -43,6 +46,7 @@ public sealed class ChatAdapter : IChatPort
         IChatMessageStore chatMessageStore,
         IMinioFileStoragePort minioFileStorage,
         IChatSearchIndex chatSearchIndex,
+        IApplicationEventPublisher applicationEventPublisher,
         IChatMessageSideEffectQueue chatMessageSideEffectQueue,
         IChatConversationSummaryBuilder chatConversationSummaryBuilder,
         ILogger<ChatAdapter> logger)
@@ -54,6 +58,7 @@ public sealed class ChatAdapter : IChatPort
         _communityMembershipRepository = communityMembershipRepository ?? throw new ArgumentNullException(nameof(communityMembershipRepository));
         _chatConversationRepository = chatConversationRepository ?? throw new ArgumentNullException(nameof(chatConversationRepository));
         _chatMessageStore = chatMessageStore ?? throw new ArgumentNullException(nameof(chatMessageStore));
+        _applicationEventPublisher = applicationEventPublisher ?? throw new ArgumentNullException(nameof(applicationEventPublisher));
         _minioFileStorage = minioFileStorage ?? throw new ArgumentNullException(nameof(minioFileStorage));
         _chatSearchIndex = chatSearchIndex ?? throw new ArgumentNullException(nameof(chatSearchIndex));
         _chatMessageSideEffectQueue = chatMessageSideEffectQueue ?? throw new ArgumentNullException(nameof(chatMessageSideEffectQueue));
@@ -72,11 +77,11 @@ public sealed class ChatAdapter : IChatPort
         var targetUserId = target.Id;
 
         if (senderUserId == targetUserId)
-            throw new ValidationException("Khong the tao direct chat voi chinh minh.");
+            throw new ValidationException("Không thể tạo direct chat với chính mình.");
 
         if (string.IsNullOrWhiteSpace(request.Content))
         {
-            throw new ValidationException("Noi dung tin nhan la bat buoc.");
+            throw new ValidationException("Nội dung tin nhắn là bắt buộc.");
         }
 
         var senderFollowsTarget = await _userFollowRepository.IsFollowingAsync(
@@ -91,15 +96,9 @@ public sealed class ChatAdapter : IChatPort
 
         if (!senderFollowsTarget || !targetFollowsSender)
         {
-            throw new ValidationException("Chat user-user chi hop le khi hai ben da follow nhau.");
+            throw new ValidationException("Chat user-user Chỉ hợp lệ khi cả hai follow nhau.");
         }
 
-        // var conversation = await _chatConversationRepository.GetDirectConversationAsync(
-        //     senderUserId,
-        //     targetUserId,
-        //     cancellationToken);
-        // var conversationCreated = conversation is null;
-        // conversation ??= ChatConversation.CreateDirect(senderUserId, targetUserId, senderUserId);
         var (conversation, conversationCreated) = await _chatConversationRepository
                 .GetOrCreateDirectConversationAsync(senderUserId, targetUserId, senderUserId, cancellationToken);
         /*
@@ -125,13 +124,14 @@ public sealed class ChatAdapter : IChatPort
             senderUserId,
             request.Content,
             request.ClientMessageId);
-
+        // save message to Cassandra
         await _chatMessageStore.AppendAsync(message, cancellationToken);
-        // await QueueSideEffectsAsync(conversation, message, sender.DisplayName, conversationCreated, targetUserId, cancellationToken);
-        await QueueSideEffectsAsync(conversation, message, sender.DisplayName, false, targetUserId, cancellationToken);
+        await PublishChatMessageSentAsync(conversation, message, sender.DisplayName, conversationCreated, targetUserId, cancellationToken);
+
         // Sửa: Tìm participant của người gửi để lấy NickName (nếu có)
         var senderParticipant = conversation.Participants.FirstOrDefault(p => p.UserId == senderUserId);
         var dto = ToMessageDto(message, sender, senderParticipant?.NickName);
+        // send message to client
         await PublishMessageCreatedAsync(dto, conversation.ConversationKey, cancellationToken);
 
         return new ChatSendResult
@@ -172,7 +172,12 @@ public sealed class ChatAdapter : IChatPort
             request.CommunityId,
             cancellationToken);
         var conversationCreated = conversation is null;
-        conversation ??= ChatConversation.CreateCommunity(request.CommunityId, senderUserId, community.Name);
+        if (conversation is null)
+        {
+            conversation = ChatConversation.CreateCommunity(request.CommunityId, senderUserId, community.Name);
+            await _chatConversationRepository.AddAsync(conversation, cancellationToken);
+            await _chatConversationRepository.SaveChangesAsync(cancellationToken);
+        }
 
         /*
          * =================================================================================
@@ -199,7 +204,7 @@ public sealed class ChatAdapter : IChatPort
             request.ClientMessageId);
 
         await _chatMessageStore.AppendAsync(message, cancellationToken);
-        await QueueSideEffectsAsync(conversation, message, sender.DisplayName, conversationCreated, null, cancellationToken);
+        await PublishChatMessageSentAsync(conversation, message, sender.DisplayName, conversationCreated, null, cancellationToken);
 
         var dto = ToMessageDto(message, sender);
         await _hubContext.Clients
@@ -271,7 +276,7 @@ public sealed class ChatAdapter : IChatPort
         var sender = await RequireUserAsync(senderUserId, cancellationToken);
         var message = ChatMessage.Create(conversation.ConversationKey, senderUserId, request.Content, request.ClientMessageId);
         await _chatMessageStore.AppendAsync(message, cancellationToken);
-        await QueueSideEffectsAsync(conversation, message, sender.DisplayName, false, null, cancellationToken);
+        await PublishChatMessageSentAsync(conversation, message, sender.DisplayName, false, null, cancellationToken);
         var senderParticipant = conversation.Participants.FirstOrDefault(p => p.UserId == senderUserId);
         var dto = ToMessageDto(message, sender, senderParticipant?.NickName);
         await _hubContext.Clients.Group(ChatHub.BuildConversationGroupName(conversation.ConversationKey))
@@ -281,7 +286,7 @@ public sealed class ChatAdapter : IChatPort
 
     public async Task<IReadOnlyList<ChatMessageDto>> GetMessagesAsync(
         int userId,
-        string conversationKey,
+        Guid conversationKey,
         int take,
         DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default)
@@ -334,7 +339,7 @@ public sealed class ChatAdapter : IChatPort
     }
 
     // public async Task<IReadOnlyList<ChatMessageDto>> SearchMessagesAsync(
-    //     int userId, string conversationKey, string query, int take,
+    //     int userId, Guid ConversationKey, string query, int take,
     //     CancellationToken cancellationToken = default)
     // {
     //     if (string.IsNullOrWhiteSpace(query))
@@ -349,16 +354,16 @@ public sealed class ChatAdapter : IChatPort
 
     public async Task EnsureConversationAccessAsync(
         int userId,
-        string conversationKey,
+        Guid ConversationKey,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(conversationKey))
+        if (ConversationKey == Guid.Empty)
         {
             throw new ValidationException("Conversation key la bat buoc.");
         }
 
         var canAccess = await _chatConversationRepository.CanAccessAsync(
-            conversationKey.Trim(),
+            ConversationKey,
             userId,
             cancellationToken);
 
@@ -370,7 +375,7 @@ public sealed class ChatAdapter : IChatPort
 
     private Task PublishMessageCreatedAsync(
         ChatMessageDto message,
-        string conversationKey,
+        Guid conversationKey,
         CancellationToken cancellationToken)
     {
         return _hubContext.Clients
@@ -388,6 +393,50 @@ public sealed class ChatAdapter : IChatPort
     {
         return await _userRepository.GetUserByPublicIdAsync(publicId, cancellationToken)
             ?? throw new NotFoundException($"User {publicId} khong ton tai.");
+    }
+
+    private async Task PublishChatMessageSentAsync(
+        ChatConversation conversation,
+        ChatMessage message,
+        string senderName,
+        bool isNewConversation,
+        int? directTargetUserId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var integrationEvent = new ChatMessageSentIntegrationEvent
+            {
+                ConversationKey = conversation.ConversationKey,
+                MessageId = message.MessageId,
+                SenderUserId = message.SenderUserId,
+                SenderName = senderName,
+                Content = message.Content,
+                ClientMessageId = message.ClientMessageId,
+                ReplyToMessageId = message.ReplyToMessageId,
+                SentAtUtc = message.SentAtUtc,
+                DirectTargetUserId = directTargetUserId,
+                IsNewConversation = isNewConversation
+            };
+
+            await _applicationEventPublisher.PublishChatMessageSentAsync(integrationEvent, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to publish ChatMessageSent event to Kafka for conversation {ConversationKey} and message {MessageId}; falling back to in-memory side-effect queue.",
+                message.ConversationKey,
+                message.MessageId);
+
+            await QueueSideEffectsAsync(
+                conversation,
+                message,
+                senderName,
+                isNewConversation,
+                directTargetUserId,
+                CancellationToken.None);
+        }
     }
 
     private async Task QueueSideEffectsAsync(
@@ -437,9 +486,6 @@ public sealed class ChatAdapter : IChatPort
         };
     }
 
-
-
-
     public async Task<IReadOnlyList<DetailUserFollow>> SearchCandidatesAsync(
         int userId,
         string query,
@@ -464,47 +510,6 @@ public sealed class ChatAdapter : IChatPort
         return results;
     }
 
-    // public async Task<string> SetNickNameAsync(
-    //     int userId,
-    //     RequestSetNickName request,
-    //     CancellationToken cancellationToken = default)
-    // {
-
-    //     var conversation = await _chatConversationRepository.GetByConversationKeyAsync(request.ConversationKey, cancellationToken)
-    //         ?? throw new NotFoundException("Conversation khong ton tai.");
-
-    //     var isAccessible = conversation.Participants.Any(x => x.UserId == userId);
-
-    //     if (!isAccessible)
-    //         throw new ValidationException("User khong co quyen truy cap conversation nay.");
-
-    //     var targetUserId = request.UserIdTarget ?? conversation.Participants.FirstOrDefault(x => x.UserId != userId)?.UserId;
-
-    //     var userOfTarget = conversation.Participants
-    //         .FirstOrDefault(x => x.UserId == targetUserId);
-
-    //     if (userOfTarget is null)
-    //         throw new ValidationException("User khong phai thanh vien cua conversation nay.");
-
-    //     if (string.IsNullOrEmpty(request.NickName))
-    //     {
-    //         var userTarget = await _userRepository.GetByIdAsync(userOfTarget.UserId);
-    //         userOfTarget.NickName = userTarget.DisplayName;
-    //         await _chatConversationRepository.SaveChangesAsync(cancellationToken);
-    //         return userOfTarget.NickName;
-    //     }
-
-    //     userOfTarget.NickName = request.NickName;
-
-    //     await _chatConversationRepository.SaveChangesAsync(cancellationToken);
-
-    //     await _hubContext.Clients
-    //         .Group(ChatHub.BuildConversationGroupName(conversation.ConversationKey))
-    //         .SendAsync("chat.nickname.update", dto, cancellationToken);
-
-    //     return userOfTarget.NickName;
-    // }
-
     public async Task<string> SetNickNameAsync(int userId, RequestSetNickName request, CancellationToken cancellationToken = default)
     {
         var conversation = await _chatConversationRepository
@@ -522,7 +527,7 @@ public sealed class ChatAdapter : IChatPort
 
         var nickName = request.NickName?.Trim();
         if (nickName is { Length: > 50 })
-            throw new ValidationException("Biet danh toi da 50 ky tu.");
+            throw new ValidationException("Biệt danh tôi đa dài 50 ký tự.");
 
         var targetUser = await _userRepository.GetByIdAsync(target.UserId)
             ?? throw new NotFoundException("User khong ton tai.");

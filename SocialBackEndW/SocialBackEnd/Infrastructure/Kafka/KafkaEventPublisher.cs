@@ -2,6 +2,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
 using SocialBackend.Common.Events;
+using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Domain.Entities;
@@ -80,6 +81,19 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
         return PublishAsync(_options.Topics.CommentCreate,
             payload,
             payload.CommentId.ToString(),
+            cancellationToken
+        );
+    }
+
+    public Task PublishChatMessageSentAsync(ChatMessageSentIntegrationEvent payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        // Use ConversationKey as the Kafka partition key so all messages of the same conversation
+        // are routed to the same partition and processed in FIFO order.
+        return PublishAsync(_options.Topics.ChatMessageSent,
+            payload,
+            payload.ConversationKey.ToString(),
             cancellationToken
         );
     }

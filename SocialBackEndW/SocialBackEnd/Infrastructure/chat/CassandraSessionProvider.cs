@@ -80,7 +80,8 @@ public sealed class CassandraSessionProvider : ICassandraSessionProvider, IDispo
                 // Khóa gom cụm (Clustering Key) theo sent_at_utc giảm dần và message_id giảm dần để tối ưu cho việc truy vấn tin nhắn mới nhất.
                 await tempSession.ExecuteAsync(new Cassandra.SimpleStatement(
                     "CREATE TABLE IF NOT EXISTS socialtech_chat.chat_messages_by_conversation (" +
-                    "  conversation_key text," +
+                    // Old : the convertstation_key is text, New : the convertstation_key is uuid 
+                    "  conversation_key uuid," +
                     "  sent_at_utc timestamp," +
                     "  message_id uuid," +
                     "  sender_user_id int," +

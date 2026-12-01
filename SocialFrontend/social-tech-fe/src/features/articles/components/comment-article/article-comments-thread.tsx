@@ -317,10 +317,6 @@ export function ArticleCommentsThread({ articleId, onCommentCountChange, compact
                 <span className="font-bold flex items-center gap-1.5 text-[var(--foreground)]">
                     <span>💬</span> Bình luận ({comments.length})
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-500">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Realtime
-                </span>
             </div>
 
             {/* Comment Composer */}

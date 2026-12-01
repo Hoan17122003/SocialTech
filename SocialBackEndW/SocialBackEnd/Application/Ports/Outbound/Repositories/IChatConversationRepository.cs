@@ -7,9 +7,17 @@ namespace SocialBackEnd.Application.Ports.Outbound.Repositories;
 public interface IChatConversationRepository : IRepository<ChatConversation>
 {
     Task<ChatConversation?> GetByConversationKeyAsync(
-        string conversationKey,
+        Guid ConversationKey,
         CancellationToken cancellationToken = default);
-
+        
+    /// <summary>
+    /// Lấy hoặc tạo cuộc trò chuyện trực tiếp giữa hai người dùng. Nếu cuộc trò chuyện đã tồn tại, trả về nó và cờ Created = false. Nếu không tồn tại, tạo cuộc trò chuyện mới và trả về nó với cờ Created = true.
+    /// </summary>
+    /// <param name="firstUserId"></param>
+    /// <param name="secondUserId"></param>
+    /// <param name="createdByUserId"></param>
+    /// <param name="cancellationToken"></param>
+    /// <returns>trả về tuple chứa cuộc trò chuyện và cờ chỉ thị có được tạo mới hay không</returns>
     Task<(ChatConversation Conversation, bool Created)> GetOrCreateDirectConversationAsync(
         int firstUserId,
         int secondUserId,
@@ -31,7 +39,14 @@ public interface IChatConversationRepository : IRepository<ChatConversation>
         CancellationToken cancellationToken = default);
 
     Task<bool> CanAccessAsync(
-        string conversationKey,
+        Guid ConversationKey,
         int userId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> UpdateLastMessageIfNewerAsync(
+        Guid conversationKey,
+        string preview,
+        int senderUserId,
+        DateTime sentAtUtc,
         CancellationToken cancellationToken = default);
 }

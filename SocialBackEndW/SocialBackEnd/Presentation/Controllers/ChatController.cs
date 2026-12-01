@@ -36,7 +36,7 @@ public sealed class ChatController : ControllerBase
 
     [HttpGet("messages")]
     public async Task<IActionResult> GetMessages(
-        [FromQuery] string conversationKey,
+        [FromQuery] Guid conversationKey,
         [FromQuery] int take = 50,
         [FromQuery] DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default)
@@ -78,7 +78,7 @@ public sealed class ChatController : ControllerBase
 
     // [HttpGet("messages/search")]
     // public async Task<IActionResult> SearchMessages(
-    //     [FromQuery] string conversationKey, [FromQuery] string query,
+    //     [FromQuery] Guid ConversationKey, [FromQuery] string query,
     //     [FromQuery] int take = 50, CancellationToken cancellationToken = default)
     // {
     //     if (!TryGetUserId(out var userId)) return Unauthorized();

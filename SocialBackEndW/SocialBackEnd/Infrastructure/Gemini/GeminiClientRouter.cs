@@ -52,19 +52,22 @@ public sealed class GeminiClientRouter : IGeminiClientRouter
         Exception? lastException = null;
         var attempts = 0;
 
+        var timeoutSeconds = _options.TimeoutSeconds > 0 ? _options.TimeoutSeconds : 15;
+
         foreach (var slot in orderedClients)
         {
             attempts++;
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
             try
             {
                 var config = BuildConfig(request);
-                var model = string.IsNullOrWhiteSpace(request.Model) ? _options.Model : request.Model.Trim();
                 var response = await slot.Client.Models.GenerateContentAsync(
-                    model: model,
+                    model: _options.Model ?? throw new InvalidOperationException("Gemini model is not configured."),
                     contents: BuildContent(request),
                     config: config,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: linkedCts.Token);
 
                 var text = ExtractText(response);
                 if (string.IsNullOrWhiteSpace(text))
@@ -75,9 +78,14 @@ public sealed class GeminiClientRouter : IGeminiClientRouter
                 return new GeminiGenerateResponse
                 {
                     Text = text,
-                    Model = model,
+                    Model = _options.Model ?? throw new InvalidOperationException("Gemini model is not configured."),
                     AttemptCount = attempts
                 };
+            }
+            catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                lastException = new TimeoutException($"Gemini request timed out after {timeoutSeconds}s.", ex);
+                _logger.LogWarning("Gemini request timed out after {TimeoutSeconds}s on current key. Trying next key.", timeoutSeconds);
             }
             catch (ClientError ex) when (ShouldFailOver(ex))
             {

@@ -76,10 +76,9 @@ namespace SocialBackEnd.Migrations
                     b.Property<int?>("CommunityId")
                         .HasColumnType("int");
 
-                    b.Property<string>("ConversationKey")
-                        .IsRequired()
+                    b.Property<Guid>("ConversationKey")
                         .HasMaxLength(128)
-                        .HasColumnType("varchar(128)");
+                        .HasColumnType("char(128)");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime(6)");
@@ -129,7 +128,8 @@ namespace SocialBackEnd.Migrations
                     b.HasIndex("PublicId")
                         .IsUnique();
 
-                    b.HasIndex("DirectUserLowId", "DirectUserHighId");
+                    b.HasIndex("DirectUserLowId", "DirectUserHighId")
+                        .IsUnique();
 
                     b.ToTable("ChatConversations", (string)null);
                 });
@@ -756,7 +756,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 9, 4, 16, 13, 15, 957, DateTimeKind.Utc).AddTicks(7648),
+                            CreatedAtUtc = new DateTime(2026, 11, 8, 15, 9, 40, 574, DateTimeKind.Utc).AddTicks(8696),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -961,10 +961,7 @@ namespace SocialBackEnd.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("Reactions", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_Reactions_User_Post_ReactType", "`UserId` IS NOT NULL AND `PostId` IS NOT NULL AND `ReactTypeId` IS NOT NULL");
-                        });
+                    b.ToTable("Reactions", (string)null);
                 });
 
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.Attachments", b =>
@@ -981,6 +978,16 @@ namespace SocialBackEnd.Migrations
                     b.Navigation("Comment");
 
                     b.Navigation("Post");
+                });
+
+            modelBuilder.Entity("SocialBackEnd.Domain.Entities.ChatConversation", b =>
+                {
+                    b.HasOne("SocialBackEnd.Domain.Entities.Community", "Community")
+                        .WithMany("ChatConversations")
+                        .HasForeignKey("CommunityId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Community");
                 });
 
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.ChatConversationParticipant", b =>
@@ -1300,6 +1307,8 @@ namespace SocialBackEnd.Migrations
 
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.Community", b =>
                 {
+                    b.Navigation("ChatConversations");
+
                     b.Navigation("Members");
 
                     b.Navigation("Posts");

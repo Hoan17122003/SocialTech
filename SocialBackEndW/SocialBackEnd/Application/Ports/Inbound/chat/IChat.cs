@@ -28,18 +28,18 @@ public interface IChatPort
 
     Task<IReadOnlyList<ChatMessageDto>> GetMessagesAsync(
         int userId,
-        string conversationKey,
+        Guid ConversationKey,
         int take,
         DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default);
 
     // Task<IReadOnlyList<ChatMessageDto>> SearchMessagesAsync(
-    //     int userId, string conversationKey, string query, int take,
+    //     int userId, Guid ConversationKey, string query, int take,
     //     CancellationToken cancellationToken = default);
 
     Task EnsureConversationAccessAsync(
         int userId,
-        string conversationKey,
+        Guid ConversationKey,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DetailUserFollow>> SearchCandidatesAsync(
