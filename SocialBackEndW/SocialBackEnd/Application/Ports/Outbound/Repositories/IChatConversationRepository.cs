@@ -32,15 +32,23 @@ public interface IChatConversationRepository : IRepository<ChatConversation>
     /// <summary>Creates the chat of every community the user joined that does not have one yet.</summary>
     Task EnsureCommunityConversationsAsync(int userId, CancellationToken cancellationToken = default);
 
+    /// <summary>Lists the user's conversations, most recent first, or only the one with the given key.</summary>
     Task<List<ConvertstationResultModel>> GetInboxAsync(
         int userId,
         Paganation paganation,
+        Guid? conversationKey = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Stores how far the user has read; community chats keep it on the membership.</summary>
-    Task MarkReadAsync(ChatConversation conversation, int userId, DateTime readAtUtc, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Stores how far the user has read; community chats keep it on the membership. Never moves the marker back.
+    /// Returns false when it was already there or further.
+    /// </summary>
+    Task<bool> MarkReadAsync(ChatConversation conversation, int userId, DateTime readAtUtc, CancellationToken cancellationToken = default);
 
-    /// <summary>Returns everyone the user has a 1-1 conversation with.</summary>
+    /// <summary>Turns new-message notices off or on for one member; community chats keep it on the membership.</summary>
+    Task SetMutedAsync(ChatConversation conversation, int userId, bool isMuted, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns everyone the user has a 1-1 conversation with, except where one blocked the other.</summary>
     Task<List<int>> GetDirectPartnerIdsAsync(int userId, CancellationToken cancellationToken = default);
 
     /// <summary>Updates the inbox preview only when the changed message is still the latest one.</summary>

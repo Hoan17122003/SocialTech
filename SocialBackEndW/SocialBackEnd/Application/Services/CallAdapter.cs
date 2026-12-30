@@ -18,6 +18,7 @@ public sealed class CallAdapter : ICallPort
     private readonly IChatRealtime _realtime;
     private readonly IChatPresence _presence;
     private readonly IChatPort _chat;
+    private readonly ChatRateLimiter _rateLimiter;
     private readonly ILogger<CallAdapter> _logger;
 
     public CallAdapter(
@@ -27,6 +28,7 @@ public sealed class CallAdapter : ICallPort
         IChatRealtime realtime,
         IChatPresence presence,
         IChatPort chat,
+        ChatRateLimiter rateLimiter,
         ILogger<CallAdapter> logger)
     {
         _access = access ?? throw new ArgumentNullException(nameof(access));
@@ -35,12 +37,14 @@ public sealed class CallAdapter : ICallPort
         _realtime = realtime ?? throw new ArgumentNullException(nameof(realtime));
         _presence = presence ?? throw new ArgumentNullException(nameof(presence));
         _chat = chat ?? throw new ArgumentNullException(nameof(chat));
+        _rateLimiter = rateLimiter ?? throw new ArgumentNullException(nameof(rateLimiter));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <inheritdoc />
     public async Task<CallJoinDto> StartAsync(int userId, Guid conversationKey, bool isVideo, CancellationToken cancellationToken = default)
     {
+        _rateLimiter.RequireWrite(userId);
         var (access, memberIds) = await RequireCallableAsync(userId, conversationKey, cancellationToken);
         // Fails fast when LiveKit is not configured, before anyone's phone rings.
         _tokens.Issue(Guid.NewGuid(), userId, access.Actor.DisplayName);
@@ -99,8 +103,22 @@ public sealed class CallAdapter : ICallPort
     /// <inheritdoc />
     public async Task ExpireAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
+        var joined = _registry.Use(calls => calls.Values
+            .SelectMany(call => call.ParticipantUserIds.Where(id => call.FindState(id) == CallParticipantState.Joined))
+            .ToArray());
+        IReadOnlyDictionary<int, ChatPresenceState> presence = new Dictionary<int, ChatPresenceState>();
+        try
+        {
+            presence = await _presence.GetAsync(joined);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Presence could not be read; nobody is dropped from a call.");
+        }
+
         var expired = _registry.Use(calls => calls.Values
-            .Select(call => CallChange.Capture(call, call.Expire(now, _presence.IsOnline)))
+            // Unknown counts as online: a Redis outage must not end running calls.
+            .Select(call => CallChange.Capture(call, call.Expire(now, id => presence.GetValueOrDefault(id)?.IsOnline ?? true)))
             .Where(change => change.States.Count > 0)
             .ToArray());
 

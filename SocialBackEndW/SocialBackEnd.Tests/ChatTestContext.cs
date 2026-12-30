@@ -29,7 +29,7 @@ public sealed class ChatTestContext : IDisposable
     public InMemoryMessageStore Messages { get; } = new();
     public RecordingRealtime Realtime { get; } = new();
     public InMemoryOnceGuard OnceGuard { get; } = new();
-    public ChatPresence Presence { get; } = new();
+    public InMemoryPresence Presence { get; } = new();
     public IMinioFileStoragePort Files { get; } = Substitute.For<IMinioFileStoragePort>();
     public IChatSearchIndex SearchIndex { get; } = Substitute.For<IChatSearchIndex>();
     public List<ChatMessageSentIntegrationEvent> SideEffects { get; } = [];
@@ -58,9 +58,10 @@ public sealed class ChatTestContext : IDisposable
         Conversations = new ChatConversationRepository(Db);
         var follows = new UserFollowRepository(Db);
         var access = new ChatAccessPolicy(Conversations, new CommunityMembershipRepository(Db), follows);
-        Chat = new ChatAdapter(access, new UserRepository(Db), follows, Conversations, Messages, Files, SearchIndex, queue,
-            Realtime, Presence, OnceGuard, NullLogger<ChatAdapter>.Instance);
-        Calls = new CallAdapter(access, new CallRegistry(), tokens, Realtime, Presence, Chat, NullLogger<CallAdapter>.Instance);
+        var rateLimiter = new ChatRateLimiter();
+        Chat = new ChatAdapter(access, new UserRepository(Db), follows, new UserBlockRepository(Db), Conversations, Messages, Files, SearchIndex, queue,
+            Realtime, Presence, OnceGuard, rateLimiter, NullLogger<ChatAdapter>.Instance);
+        Calls = new CallAdapter(access, new CallRegistry(), tokens, Realtime, Presence, Chat, rateLimiter, NullLogger<CallAdapter>.Instance);
     }
 
     public static Guid PublicId(int userId) => new(userId, 0, 0, new byte[8]);
@@ -106,6 +107,27 @@ public sealed class RecordingRealtime : IChatRealtime
     }
 
     public int[] RecipientsOf(string eventName) => Sent.Last(x => x.Event == eventName).UserIds;
+}
+
+/// <summary>Only answers questions; the leases of the real one are covered by RedisChatPresenceTests.</summary>
+public sealed class InMemoryPresence : IChatPresence
+{
+    public HashSet<int> Online { get; } = [];
+    public bool IsDown { get; set; }
+
+    public Task<bool> ConnectAsync(int userId, string connectionId) => Task.FromResult(Online.Add(userId));
+
+    public Task DisconnectAsync(int userId, string connectionId) => Task.FromResult(Online.Remove(userId));
+
+    public Task<IReadOnlyCollection<int>> RenewAsync() => Task.FromResult<IReadOnlyCollection<int>>([]);
+
+    public Task<IReadOnlyCollection<int>> TakeOfflineAsync() => Task.FromResult<IReadOnlyCollection<int>>([]);
+
+    public Task<IReadOnlyDictionary<int, ChatPresenceState>> GetAsync(IReadOnlyCollection<int> userIds)
+        => IsDown
+            ? throw new TimeoutException()
+            : Task.FromResult<IReadOnlyDictionary<int, ChatPresenceState>>(
+                userIds.Distinct().ToDictionary(id => id, id => new ChatPresenceState(Online.Contains(id), DateTimeOffset.UnixEpoch)));
 }
 
 public sealed class InMemoryOnceGuard : IChatOnceGuard

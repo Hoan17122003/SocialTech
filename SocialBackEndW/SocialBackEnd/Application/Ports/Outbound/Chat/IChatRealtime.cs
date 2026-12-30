@@ -22,14 +22,3 @@ public interface IChatRealtime
     /// </summary>
     Task SendAsync(IEnumerable<int> userIds, string eventName, object payload);
 }
-
-public interface IChatPresence
-{
-    /// <summary>Registers a connection. Returns true when the user just came online.</summary>
-    bool Connect(int userId);
-
-    /// <summary>Removes a connection. Returns true when the user's last connection closed.</summary>
-    bool Disconnect(int userId);
-
-    bool IsOnline(int userId);
-}

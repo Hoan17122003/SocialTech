@@ -9,6 +9,15 @@ public interface IChatPort
 {
     Task<IReadOnlyList<ConvertstationResultModel>> GetInboxAsync(int userId, Paganation paganation, CancellationToken cancellationToken = default);
 
+    /// <summary>Loads one inbox row, for conversations that are not on a loaded page.</summary>
+    Task<ConvertstationResultModel> GetConversationAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default);
+
+    /// <summary>Turns new-message notices off or on for this user only.</summary>
+    Task SetMutedAsync(int userId, Guid conversationKey, bool isMuted, CancellationToken cancellationToken = default);
+
+    /// <summary>Blocks or unblocks a person. A block stops messages, calls and invitations in both directions.</summary>
+    Task SetBlockedAsync(int userId, Guid targetPublicId, bool isBlocked, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ChatMessageDto>> GetMessagesAsync(int userId, Guid conversationKey, int take, DateTimeOffset? beforeUtc = null, CancellationToken cancellationToken = default);
 
     Task<ChatMessageDto> SendMessageAsync(int userId, SendMessageRequest request, CancellationToken cancellationToken = default);
@@ -37,11 +46,16 @@ public interface IChatPort
 
     Task<IReadOnlyList<ChatMemberDto>> GetMembersAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default);
 
-    Task MarkReadAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Records that the user has seen every message up to the given time, normally the time of the newest message on screen.
+    /// The marker only moves forward; earlier or repeated reports change nothing and notify nobody.
+    /// </summary>
+    Task MarkReadAsync(int userId, Guid conversationKey, DateTimeOffset readUpToUtc, CancellationToken cancellationToken = default);
 
     Task NotifyTypingAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default);
 
-    Task NotifyPresenceAsync(int userId, bool isOnline, CancellationToken cancellationToken = default);
+    /// <summary>Tells the user's direct chat partners whether the user is online right now.</summary>
+    Task NotifyPresenceAsync(int userId, CancellationToken cancellationToken = default);
 
     /// <summary>Writes the outcome of a call into the conversation as a message.</summary>
     Task AppendCallLogAsync(Guid conversationKey, int callerUserId, string content, CancellationToken cancellationToken = default);

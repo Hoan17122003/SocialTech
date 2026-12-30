@@ -53,10 +53,12 @@ public static class ServiceDependencyInjection
         services.AddScoped<ChatAccessPolicy>();
         services.AddScoped<ChatSideEffectProcessor>();
         services.AddSingleton<IChatRealtime, SignalRChatRealtime>();
-        services.AddSingleton<IChatPresence, ChatPresence>();
+        services.AddSingleton<IChatPresence, RedisChatPresence>();
+        services.AddHostedService<ChatPresenceWorker>();
         services.AddSingleton<IChatOnceGuard, RedisChatOnceGuard>();
         services.Configure<LiveKitOptions>(configuration.GetSection(LiveKitOptions.SectionName));
         services.AddSingleton<CallRegistry>();
+        services.AddSingleton<ChatRateLimiter>();
         services.AddSingleton<ICallTokenIssuer, LiveKitTokenIssuer>();
         services.AddScoped<ICallPort, CallAdapter>();
         services.AddHostedService<CallTimeoutWorker>();
@@ -162,7 +164,11 @@ public static class ServiceDependencyInjection
             // ChatHubErrorFilter forwards business errors; everything else stays hidden from clients.
             options.EnableDetailedErrors = false;
             options.AddFilter<ChatHubErrorFilter>();
-        });
+        })
+        // Without it an event only reaches users connected to the server that sent it.
+        .AddStackExchangeRedis(
+            configuration.GetSection("RedisCacheSettings:Configuration").Value ?? string.Empty,
+            options => options.Configuration.ChannelPrefix = RedisChannel.Literal("socialtech"));
 
         return services;
     }

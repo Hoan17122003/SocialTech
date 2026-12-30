@@ -32,14 +32,19 @@ public sealed class ChatHub : Hub
     {
         // Throws for a token without a user id, which makes SignalR close the connection.
         var userId = ParseCurrentUserId();
-        if (_presence.Connect(userId)) await TryNotifyPresenceAsync(userId, true);
+        await TryUpdatePresenceAsync(userId, async () =>
+        {
+            if (await _presence.ConnectAsync(userId, Context.ConnectionId))
+                await _chatPort.NotifyPresenceAsync(userId, CancellationToken.None);
+        });
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        if (int.TryParse(Context.UserIdentifier, out var userId) && _presence.Disconnect(userId))
-            await TryNotifyPresenceAsync(userId, false);
+        // Nobody is told yet: ChatPresenceWorker announces it when the user does not come back in time.
+        if (int.TryParse(Context.UserIdentifier, out var userId))
+            await TryUpdatePresenceAsync(userId, () => _presence.DisconnectAsync(userId, Context.ConnectionId));
         await base.OnDisconnectedAsync(exception);
     }
 
@@ -47,8 +52,8 @@ public sealed class ChatHub : Hub
     public Task<ChatMessageDto> SendMessage(SendMessageRequest request)
         => _chatPort.SendMessageAsync(ParseCurrentUserId(), request, Context.ConnectionAborted);
 
-    public Task MarkRead(Guid conversationKey)
-        => _chatPort.MarkReadAsync(ParseCurrentUserId(), conversationKey, Context.ConnectionAborted);
+    public Task MarkRead(Guid conversationKey, DateTimeOffset readUpToUtc)
+        => _chatPort.MarkReadAsync(ParseCurrentUserId(), conversationKey, readUpToUtc, Context.ConnectionAborted);
 
     public Task Typing(Guid conversationKey)
         => _chatPort.NotifyTypingAsync(ParseCurrentUserId(), conversationKey, Context.ConnectionAborted);
@@ -63,16 +68,16 @@ public sealed class ChatHub : Hub
     public Task ExitCall(Guid callId)
         => _callPort.ExitAsync(ParseCurrentUserId(), callId, CancellationToken.None);
 
-    /// <summary>Presence is cosmetic: a database problem here must not refuse the connection.</summary>
-    private async Task TryNotifyPresenceAsync(int userId, bool isOnline)
+    /// <summary>Presence is cosmetic: a Redis or database problem here must not refuse the connection.</summary>
+    private async Task TryUpdatePresenceAsync(int userId, Func<Task> update)
     {
         try
         {
-            await _chatPort.NotifyPresenceAsync(userId, isOnline, CancellationToken.None);
+            await update();
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Presence of user {UserId} could not be announced.", userId);
+            _logger.LogWarning(ex, "Presence of user {UserId} could not be updated.", userId);
         }
     }
 

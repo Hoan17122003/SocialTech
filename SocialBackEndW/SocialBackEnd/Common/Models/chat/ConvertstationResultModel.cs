@@ -18,11 +18,19 @@ public sealed record ConvertstationResultModel
     public int MemberCount { get; init; }
     public bool IsOwner { get; init; }
     public bool IsOnline { get; init; }
+    public DateTimeOffset? LastSeenAtUtc { get; init; }
     public int UnreadCount { get; init; }
+    public bool IsMuted { get; init; }
+
+    /// <summary>The current user blocked the other person. The opposite case is never reported to the client.</summary>
+    public bool IsBlocked { get; init; }
     public string? AvatarUrl { get; init; }
 
     [JsonIgnore]
     public int? TargetUserId { get; init; }
+
+    [JsonIgnore]
+    public bool IsPresenceHidden { get; init; }
 
     [JsonIgnore]
     public string? AvatarKey { get; init; }

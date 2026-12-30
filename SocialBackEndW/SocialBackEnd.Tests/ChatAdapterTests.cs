@@ -6,6 +6,7 @@ using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.chat;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
+using SocialBackEnd.Common.Models.chat;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 
@@ -151,6 +152,17 @@ public sealed class ChatAdapterTests : IDisposable
         Assert.Empty(deleted.Content);
     }
 
+    /// <summary>A deleted message has no content left to answer.</summary>
+    [Fact]
+    public async Task Deleted_message_cannot_be_replied_to()
+    {
+        var key = await _context.OpenDirectAsync();
+        var source = ChatTestContext.RefTo(await _context.SendAsync(1, key));
+        await _context.Chat.DeleteMessageAsync(1, new DeleteMessageRequest { ConversationKey = key, Message = source });
+        await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.SendMessageAsync(2,
+            new SendMessageRequest { ConversationKey = key, Content = "ok", ReplyTo = source }));
+    }
+
     /// <summary>A reply shows its source, and a message from another conversation cannot be quoted.</summary>
     [Fact]
     public async Task Reply_stays_inside_conversation()
@@ -227,9 +239,58 @@ public sealed class ChatAdapterTests : IDisposable
         async Task<int> UnreadAsync() => (await _context.Chat.GetInboxAsync(2, new Paganation { Page = 1, Limit = 10 })).Single().UnreadCount;
 
         Assert.Equal(2, await UnreadAsync());
-        await _context.Chat.MarkReadAsync(2, key);
+        await _context.Chat.MarkReadAsync(2, key, DateTimeOffset.UtcNow);
         Assert.Equal(0, await UnreadAsync());
         Assert.Equal([1], _context.Realtime.RecipientsOf(ChatEvents.Read));
+    }
+
+    /// <summary>Only what was on screen becomes read: a message that arrived meanwhile stays unread, and the marker never goes back.</summary>
+    [Fact]
+    public async Task Read_marker_follows_the_screen()
+    {
+        var key = await _context.OpenDirectAsync();
+        var first = await _context.SendAsync(1, key, "đã thấy");
+        await Task.Delay(5);
+        var second = await _context.SendAsync(1, key, "chưa thấy");
+        async Task<DateTimeOffset?> MarkerAsync()
+        {
+            // The marker is written directly in SQL; a real request starts with an empty tracker.
+            _context.Db.ChangeTracker.Clear();
+            return (await _context.Chat.GetMembersAsync(1, key)).Single(x => x.UserId == 2).LastReadAtUtc;
+        }
+        int Announced() => _context.Realtime.Sent.Count(x => x.Event == ChatEvents.Read && x.UserIds.Contains(1));
+
+        await _context.Chat.MarkReadAsync(2, key, first.SentAtUtc);
+        Assert.True(await MarkerAsync() < second.SentAtUtc);
+        await _context.Chat.MarkReadAsync(2, key, second.SentAtUtc);
+        await _context.Chat.MarkReadAsync(2, key, first.SentAtUtc);
+        Assert.Equal((second.SentAtUtc, 2), (await MarkerAsync(), Announced()));
+
+        await _context.Chat.MarkReadAsync(2, key, DateTimeOffset.UtcNow.AddYears(1));
+        Assert.True(await MarkerAsync() <= DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Reading a community chat clears the badge on the reader's other devices and tells nobody else.</summary>
+    [Fact]
+    public async Task Community_read_reaches_own_devices_only()
+    {
+        await _context.CreateCommunityAsync(1, 2);
+        var key = (await _context.Chat.GetInboxAsync(1, new Paganation { Page = 1, Limit = 10 })).Single().ConversationKey;
+        await _context.Chat.MarkReadAsync(1, key, DateTimeOffset.UtcNow);
+        Assert.Equal([1], Assert.Single(_context.Realtime.Sent, x => x.Event == ChatEvents.Read).UserIds);
+    }
+
+    /// <summary>The inbox opens without Redis; presence is the only thing missing.</summary>
+    [Fact]
+    public async Task Inbox_opens_when_presence_is_down()
+    {
+        await _context.OpenDirectAsync();
+        _context.Presence.Online.Add(2);
+        async Task<bool> IsOnlineAsync() => (await _context.Chat.GetInboxAsync(1, new Paganation { Page = 1, Limit = 10 })).Single().IsOnline;
+
+        Assert.True(await IsOnlineAsync());
+        _context.Presence.IsDown = true;
+        Assert.False(await IsOnlineAsync());
     }
 
     /// <summary>The first search copies history once and the result reports messages and matched words.</summary>
@@ -272,5 +333,137 @@ public sealed class ChatAdapterTests : IDisposable
         Assert.Equal("mới nhất", Preview());
         await _context.Conversations.ReplaceLastPreviewAsync(key, sentAt, "đã sửa");
         Assert.Equal("đã sửa", Preview());
+    }
+
+    /// <summary>Paging lists every conversation once, newest first, and reports direct, group and community details.</summary>
+    [Fact]
+    public async Task Inbox_pages_cover_every_conversation()
+    {
+        var direct = await _context.OpenDirectAsync();
+        var group = await _context.CreateGroupAsync();
+        await _context.CreateCommunityAsync(1, 2);
+        await _context.Conversations.UpdateLastMessageIfNewerAsync(direct, "mới nhất", 2, DateTime.UtcNow.AddMinutes(1));
+
+        var pages = new List<ConvertstationResultModel>();
+        for (var page = 1; page <= 3; page++)
+            pages.AddRange(await _context.Chat.GetInboxAsync(1, new Paganation { Page = page, Limit = 1 }));
+
+        Assert.Equal(3, pages.Select(x => x.ConversationKey).Distinct().Count());
+        Assert.Equal(direct, pages[0].ConversationKey);
+        Assert.Equal(("User 2", ChatTestContext.PublicId(2)), (pages[0].Title, pages[0].PublicTargetUserID!.Value));
+        var untitled = pages.Single(x => x.ConversationKey == group);
+        Assert.Equal((3, true), (untitled.MemberCount, untitled.IsOwner));
+        Assert.Contains("User 3", untitled.Title);
+        Assert.Empty(await _context.Chat.GetInboxAsync(1, new Paganation { Page = 4, Limit = 1 }));
+    }
+
+    /// <summary>One conversation can be loaded by key, but not by someone outside it.</summary>
+    [Fact]
+    public async Task Single_conversation_requires_membership()
+    {
+        var key = await _context.OpenDirectAsync();
+        await _context.CreateGroupAsync();
+
+        Assert.Equal("User 1", (await _context.Chat.GetConversationAsync(2, key)).Title);
+        await Assert.ThrowsAsync<NotFoundException>(() => _context.Chat.GetConversationAsync(3, key));
+    }
+
+    /// <summary>Muting affects only the member who asked, in groups and in communities, and can be undone.</summary>
+    [Fact]
+    public async Task Mute_is_personal()
+    {
+        await _context.CreateCommunityAsync(1, 2);
+        var community = (await _context.Chat.GetInboxAsync(1, new Paganation { Page = 1, Limit = 10 })).Single().ConversationKey;
+        foreach (var key in new[] { community, await _context.CreateGroupAsync() })
+        {
+            await _context.Chat.SetMutedAsync(1, key, true);
+            Assert.True((await _context.Chat.GetConversationAsync(1, key)).IsMuted);
+            Assert.False((await _context.Chat.GetConversationAsync(2, key)).IsMuted);
+            await _context.Chat.SetMutedAsync(1, key, false);
+            Assert.False((await _context.Chat.GetConversationAsync(1, key)).IsMuted);
+        }
+
+        await Assert.ThrowsAsync<NotFoundException>(() => _context.Chat.SetMutedAsync(4, community, true));
+    }
+
+    /// <summary>A block stops every kind of contact in both directions; only the blocker sees that it exists.</summary>
+    [Fact]
+    public async Task Block_stops_contact_both_ways()
+    {
+        var key = await _context.OpenDirectAsync();
+        var sent = ChatTestContext.RefTo(await _context.SendAsync(2, key));
+        _context.Presence.Online.UnionWith([1, 2]);
+        await _context.Chat.SetBlockedAsync(1, ChatTestContext.PublicId(2), true);
+        // Pressing the button twice must not fail on the unique index.
+        await _context.Chat.SetBlockedAsync(1, ChatTestContext.PublicId(2), true);
+
+        foreach (var (user, other) in new[] { (1, 2), (2, 1) })
+        {
+            await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync(user, key));
+            await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.OpenDirectAsync(user, ChatTestContext.PublicId(other)));
+            await Assert.ThrowsAsync<ValidationException>(() => _context.Calls.StartAsync(user, key, false));
+            await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.CreateGroupAsync(user,
+                new CreateGroupConversationRequest { ParticipantPublicIds = [ChatTestContext.PublicId(other), ChatTestContext.PublicId(3)] }));
+            Assert.DoesNotContain(await _context.Chat.SearchCandidatesAsync(user, ""), x => x.DisplayName == $"User {other}");
+            var row = await _context.Chat.GetConversationAsync(user, key);
+            Assert.Equal((user == 1, false), (row.IsBlocked, row.IsOnline));
+            var member = (await _context.Chat.GetMembersAsync(user, key)).Single(x => x.UserId == other);
+            Assert.False(member.IsOnline);
+            Assert.Null(member.LastSeenAtUtc ?? row.LastSeenAtUtc);
+        }
+
+        // Changing an old message is also a way to reach the blocker.
+        await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.EditMessageAsync(2,
+            new EditMessageRequest { ConversationKey = key, Message = sent, NewContent = "vẫn nhắn được" }));
+        await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.SetReactionAsync(2,
+            new SetReactionRequest { ConversationKey = key, Message = sent, Emoji = "👍" }));
+
+        _context.Realtime.Sent.Clear();
+        await _context.Chat.NotifyTypingAsync(2, key);
+        await _context.Chat.MarkReadAsync(2, key, DateTimeOffset.UtcNow);
+        await _context.Chat.NotifyPresenceAsync(2);
+        Assert.DoesNotContain(_context.Realtime.Sent, x => x.UserIds.Contains(1));
+
+        await _context.Chat.SetBlockedAsync(1, ChatTestContext.PublicId(2), false);
+        await _context.SendAsync(2, key);
+    }
+
+    /// <summary>The blocked user is not told; their screen only shows the blocker as offline.</summary>
+    [Fact]
+    public async Task Block_is_not_announced()
+    {
+        await _context.OpenDirectAsync();
+        _context.Realtime.Sent.Clear();
+        await _context.Chat.SetBlockedAsync(1, ChatTestContext.PublicId(2), true);
+
+        Assert.Equal([1], _context.Realtime.RecipientsOf(ChatEvents.ConversationChanged));
+        Assert.Equal(ChatEvents.PresenceChanged, Assert.Single(_context.Realtime.Sent, x => x.UserIds.Contains(2)).Event);
+        await Assert.ThrowsAsync<ValidationException>(() => _context.Chat.SetBlockedAsync(1, ChatTestContext.PublicId(1), true));
+    }
+
+    /// <summary>A flood is refused for its sender only, and nothing refused is stored.</summary>
+    [Fact]
+    public async Task Message_flood_is_refused_per_user()
+    {
+        var key = await _context.OpenDirectAsync();
+        await Assert.ThrowsAsync<TooManyRequestsException>(async () =>
+        {
+            for (var i = 0; i < 100; i++) await _context.SendAsync(1, key);
+        });
+        var stored = _context.Messages.Rows.Count;
+        Assert.InRange(stored, 10, 40);
+
+        await _context.SendAsync(2, key);
+        Assert.Equal(stored + 1, _context.Messages.Rows.Count);
+    }
+
+    /// <summary>Excess typing signals are dropped without an error, because losing one is harmless.</summary>
+    [Fact]
+    public async Task Typing_flood_is_dropped()
+    {
+        var key = await _context.OpenDirectAsync();
+        _context.Realtime.Sent.Clear();
+        for (var i = 0; i < 200; i++) await _context.Chat.NotifyTypingAsync(1, key);
+        Assert.InRange(_context.Realtime.Sent.Count, 1, 100);
     }
 }

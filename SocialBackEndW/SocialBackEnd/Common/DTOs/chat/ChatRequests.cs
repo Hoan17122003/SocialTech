@@ -65,3 +65,8 @@ public sealed record AddGroupMembersRequest
 {
     public IReadOnlyList<Guid> ParticipantPublicIds { get; init; } = [];
 }
+
+public sealed record SetMutedRequest
+{
+    public bool IsMuted { get; init; }
+}

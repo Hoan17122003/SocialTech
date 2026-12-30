@@ -13,4 +13,5 @@ public class CommunityMembership : EntityBase
     public CommunityMemberRole Role { get; set; } = CommunityMemberRole.Member;
     public CommunityMemberStatus Status { get; set; } = CommunityMemberStatus.Active;
     public DateTime? LastVisitedAtUtc { get; set; }
+    public bool IsChatMuted { get; set; }
 }

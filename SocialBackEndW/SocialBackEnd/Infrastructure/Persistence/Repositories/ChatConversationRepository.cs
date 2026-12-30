@@ -99,49 +99,69 @@ public sealed class ChatConversationRepository
         }
     }
 
-    /// <summary>Lists the user's conversations, most recent first, with one SQL query (plus one for untitled groups).</summary>
+    /// <inheritdoc />
+    /// <remarks>
+    /// Starts from the user's own rows, which are indexed by user. Filtering or joining from the
+    /// conversation table instead makes MySQL read every conversation in the system.
+    /// </remarks>
     public async Task<List<ConvertstationResultModel>> GetInboxAsync(
         int userId,
         Paganation paganation,
+        Guid? conversationKey = null,
         CancellationToken cancellationToken = default)
     {
         var page = paganation.Page <= 0 ? 1 : paganation.Page;
         var limit = paganation.Limit <= 0 ? 10 : Math.Min(paganation.Limit, 100);
 
+        var selfByConversation = await DbContext.ChatConversationParticipants
+            .AsNoTracking()
+            .Where(p => p.UserId == userId && p.LeftAtUtc == null)
+            .Select(p => new { p.ConversationId, ReadFrom = p.LastReadAtUtc ?? p.JoinedAtUtc, p.IsMuted })
+            .ToDictionaryAsync(p => p.ConversationId, cancellationToken);
+        var membershipByCommunity = await DbContext.CommunityMemberships
+            .AsNoTracking()
+            .Where(m => m.UserId == userId && m.Status == CommunityMemberStatus.Active)
+            .Select(m => new { m.CommunityId, ReadFrom = m.LastVisitedAtUtc ?? m.CreatedAtUtc, IsMuted = m.IsChatMuted })
+            .ToDictionaryAsync(m => m.CommunityId, cancellationToken);
+
+        var ownIds = selfByConversation.Keys.ToList();
+        var ownCommunityIds = membershipByCommunity.Keys.Select(id => (int?)id).ToList();
         var rows = await DbContext.ChatConversations
             .AsNoTracking()
-            .Where(x => x.Kind == ChatConversationKind.Community
-                ? DbContext.CommunityMemberships.Any(m => m.CommunityId == x.CommunityId && m.UserId == userId && m.Status == CommunityMemberStatus.Active)
-                : x.Participants.Any(p => p.UserId == userId && p.LeftAtUtc == null))
+            .Where(x => ownIds.Contains(x.Id) || ownCommunityIds.Contains(x.CommunityId))
+            .Where(x => conversationKey == null || x.ConversationKey == conversationKey)
             .OrderByDescending(x => x.LastMessageAtUtc ?? x.CreatedAtUtc)
             .ThenByDescending(x => x.Id)
             .Skip((page - 1) * limit)
             .Take(limit)
-            .Select(x => new
-            {
-                x.Id,
-                x.ConversationKey,
-                x.Kind,
-                x.CommunityId,
-                x.Title,
-                x.HasCustomTitle,
-                x.CreatedByUserId,
-                x.LastMessagePreview,
-                x.LastMessageSenderUserId,
-                x.LastMessageAtUtc,
-                x.CreatedAtUtc,
-                Self = x.Participants.Where(p => p.UserId == userId)
-                    .Select(p => new { p.LastReadAtUtc, p.JoinedAtUtc }).FirstOrDefault(),
-                Membership = DbContext.CommunityMemberships
-                    .Where(m => m.CommunityId == x.CommunityId && m.UserId == userId)
-                    .Select(m => new { m.LastVisitedAtUtc, m.CreatedAtUtc }).FirstOrDefault(),
-                Other = x.Kind != ChatConversationKind.Direct ? null : x.Participants.Where(p => p.UserId != userId)
-                    .Select(p => new { p.UserId, p.NickName, p.User.DisplayName, p.User.PublicId, p.User.ProfileImageUrl }).FirstOrDefault(),
-                MemberCount = x.Kind == ChatConversationKind.Community
-                    ? DbContext.CommunityMemberships.Count(m => m.CommunityId == x.CommunityId && m.Status == CommunityMemberStatus.Active)
-                    : x.Participants.Count(p => p.LeftAtUtc == null)
-            })
             .ToListAsync(cancellationToken);
+
+        var directIds = rows.Where(x => x.Kind == ChatConversationKind.Direct).Select(x => x.Id).ToList();
+        var otherByConversation = await DbContext.ChatConversationParticipants
+            .AsNoTracking()
+            .Where(p => directIds.Contains(p.ConversationId) && p.UserId != userId)
+            .Select(p => new { p.ConversationId, p.UserId, p.NickName, p.User.DisplayName, p.User.PublicId, p.User.ProfileImageUrl })
+            .ToDictionaryAsync(p => p.ConversationId, cancellationToken);
+        var otherUserIds = otherByConversation.Values.Select(x => x.UserId).ToList();
+        var blocks = await DbContext.UserBlocks
+            .AsNoTracking()
+            .Where(b => (b.BlockerId == userId && otherUserIds.Contains(b.BlockedId))
+                        || (b.BlockedId == userId && otherUserIds.Contains(b.BlockerId)))
+            .Select(b => new { b.BlockerId, b.BlockedId })
+            .ToListAsync(cancellationToken);
+
+        var groupIds = rows.Where(x => x.Kind == ChatConversationKind.Group).Select(x => x.Id).ToList();
+        var groupSizes = await DbContext.ChatConversationParticipants
+            .Where(p => groupIds.Contains(p.ConversationId) && p.LeftAtUtc == null)
+            .GroupBy(p => p.ConversationId)
+            .Select(g => new { Id = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Id, g => g.Count, cancellationToken);
+        var communityIds = rows.Where(x => x.CommunityId != null).Select(x => x.CommunityId!.Value).ToList();
+        var communitySizes = await DbContext.CommunityMemberships
+            .Where(m => communityIds.Contains(m.CommunityId) && m.Status == CommunityMemberStatus.Active)
+            .GroupBy(m => m.CommunityId)
+            .Select(g => new { Id = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Id, g => g.Count, cancellationToken);
 
         var untitledGroupIds = rows.Where(x => x.Kind == ChatConversationKind.Group && x.Title == null).Select(x => x.Id).ToList();
         var groupNames = untitledGroupIds.Count == 0
@@ -153,44 +173,67 @@ public sealed class ChatConversationRepository
                 .ToListAsync(cancellationToken);
         var namesByGroup = groupNames.ToLookup(x => x.ConversationId, x => x.DisplayName);
 
-        return rows.Select(x => new ConvertstationResultModel
+        return rows.Select(x =>
         {
-            ConversationKey = x.ConversationKey,
-            Kind = x.Kind,
-            CommunityId = x.CommunityId,
-            LastMessagePreview = x.LastMessagePreview,
-            LastMessageSenderUserId = x.LastMessageSenderUserId,
-            LastMessageAtUtc = x.LastMessageAtUtc is null ? null : AsUtc(x.LastMessageAtUtc.Value),
-            PublicTargetUserID = x.Other?.PublicId,
-            TargetUserId = x.Other?.UserId,
-            AvatarKey = x.Other?.ProfileImageUrl,
-            NickName = x.Other?.NickName,
-            Title = x.Other is not null
-                ? x.Other.NickName ?? x.Other.DisplayName
-                : x.Title ?? string.Join(", ", namesByGroup[x.Id].Take(3)),
-            HasCustomTitle = x.HasCustomTitle,
-            MemberCount = x.MemberCount,
-            IsOwner = x.Kind == ChatConversationKind.Group && x.CreatedByUserId == userId,
-            ReadFromUtc = x.Self is not null
-                ? x.Self.LastReadAtUtc ?? x.Self.JoinedAtUtc
-                : x.Membership?.LastVisitedAtUtc ?? x.Membership?.CreatedAtUtc ?? x.CreatedAtUtc
+            var other = otherByConversation.GetValueOrDefault(x.Id);
+            var (readFrom, isMuted) = x.CommunityId is { } communityId
+                ? (membershipByCommunity[communityId].ReadFrom, membershipByCommunity[communityId].IsMuted)
+                : (selfByConversation[x.Id].ReadFrom, selfByConversation[x.Id].IsMuted);
+            return new ConvertstationResultModel
+            {
+                ConversationKey = x.ConversationKey,
+                Kind = x.Kind,
+                CommunityId = x.CommunityId,
+                LastMessagePreview = x.LastMessagePreview,
+                LastMessageSenderUserId = x.LastMessageSenderUserId,
+                LastMessageAtUtc = x.LastMessageAtUtc is null ? null : AsUtc(x.LastMessageAtUtc.Value),
+                PublicTargetUserID = other?.PublicId,
+                TargetUserId = other?.UserId,
+                AvatarKey = other?.ProfileImageUrl,
+                NickName = other?.NickName,
+                Title = other is not null
+                    ? other.NickName ?? other.DisplayName
+                    : x.Title ?? string.Join(", ", namesByGroup[x.Id].Take(3)),
+                HasCustomTitle = x.HasCustomTitle,
+                MemberCount = x.Kind switch
+                {
+                    ChatConversationKind.Community => communitySizes.GetValueOrDefault(x.CommunityId!.Value),
+                    ChatConversationKind.Group => groupSizes.GetValueOrDefault(x.Id),
+                    _ => 2
+                },
+                IsOwner = x.Kind == ChatConversationKind.Group && x.CreatedByUserId == userId,
+                IsMuted = isMuted,
+                IsBlocked = blocks.Any(b => b.BlockedId == other?.UserId),
+                IsPresenceHidden = blocks.Any(b => b.BlockedId == other?.UserId || b.BlockerId == other?.UserId),
+                ReadFromUtc = readFrom
+            };
         }).ToList();
     }
 
     /// <inheritdoc />
-    public async Task MarkReadAsync(ChatConversation conversation, int userId, DateTime readAtUtc, CancellationToken cancellationToken = default)
-    {
-        if (conversation.Kind == ChatConversationKind.Community)
-        {
-            await DbContext.CommunityMemberships
+    public Task SetMutedAsync(ChatConversation conversation, int userId, bool isMuted, CancellationToken cancellationToken = default)
+        => conversation.Kind == ChatConversationKind.Community
+            ? DbContext.CommunityMemberships
                 .Where(x => x.CommunityId == conversation.CommunityId && x.UserId == userId)
-                .ExecuteUpdateAsync(x => x.SetProperty(m => m.LastVisitedAtUtc, readAtUtc), cancellationToken);
-            return;
-        }
+                .ExecuteUpdateAsync(x => x.SetProperty(m => m.IsChatMuted, isMuted), cancellationToken)
+            : DbContext.ChatConversationParticipants
+                .Where(x => x.ConversationId == conversation.Id && x.UserId == userId)
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsMuted, isMuted), cancellationToken);
 
-        await DbContext.ChatConversationParticipants
-            .Where(x => x.ConversationId == conversation.Id && x.UserId == userId)
-            .ExecuteUpdateAsync(x => x.SetProperty(p => p.LastReadAtUtc, readAtUtc), cancellationToken);
+    /// <inheritdoc />
+    public async Task<bool> MarkReadAsync(ChatConversation conversation, int userId, DateTime readAtUtc, CancellationToken cancellationToken = default)
+    {
+        // The comparison is part of the UPDATE, so two devices reporting at once cannot move the marker back.
+        var changed = conversation.Kind == ChatConversationKind.Community
+            ? await DbContext.CommunityMemberships
+                .Where(x => x.CommunityId == conversation.CommunityId && x.UserId == userId)
+                .Where(x => x.LastVisitedAtUtc == null || x.LastVisitedAtUtc < readAtUtc)
+                .ExecuteUpdateAsync(x => x.SetProperty(m => m.LastVisitedAtUtc, readAtUtc), cancellationToken)
+            : await DbContext.ChatConversationParticipants
+                .Where(x => x.ConversationId == conversation.Id && x.UserId == userId)
+                .Where(x => x.LastReadAtUtc == null || x.LastReadAtUtc < readAtUtc)
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.LastReadAtUtc, readAtUtc), cancellationToken);
+        return changed > 0;
     }
 
     /// <inheritdoc />
@@ -198,6 +241,7 @@ public sealed class ChatConversationRepository
         => DbContext.ChatConversations
             .Where(x => x.DirectUserLowId == userId || x.DirectUserHighId == userId)
             .Select(x => x.DirectUserLowId == userId ? x.DirectUserHighId!.Value : x.DirectUserLowId!.Value)
+            .Where(id => !DbContext.UserBlocks.Any(b => (b.BlockerId == userId && b.BlockedId == id) || (b.BlockerId == id && b.BlockedId == userId)))
             .ToListAsync(cancellationToken);
 
     /// <inheritdoc />

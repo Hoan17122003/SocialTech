@@ -38,7 +38,7 @@ public sealed class CallAdapterTests : IDisposable
     public async Task Unanswered_call_becomes_missed()
     {
         var key = await _context.OpenDirectAsync();
-        _context.Presence.Connect(1);
+        _context.Presence.Online.Add(1);
         await _context.Calls.StartAsync(1, key, isVideo: false);
         await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddSeconds(30));
         Assert.Empty(_context.Messages.Rows);
@@ -55,7 +55,7 @@ public sealed class CallAdapterTests : IDisposable
         var key = await _context.OpenDirectAsync();
         var call = await _context.Calls.StartAsync(1, key, isVideo: false);
         await _context.Calls.AcceptAsync(2, call.CallId);
-        _context.Presence.Connect(1);
+        _context.Presence.Online.Add(1);
         var now = DateTimeOffset.UtcNow;
 
         await _context.Calls.ExpireAsync(now);
@@ -63,6 +63,20 @@ public sealed class CallAdapterTests : IDisposable
         Assert.Equal("joined", LastUpdate.State);
         await _context.Calls.ExpireAsync(now.AddSeconds(31));
         Assert.Equal(("left", 2, true), (LastUpdate.State, LastUpdate.UserId, LastUpdate.IsEnded));
+    }
+
+    /// <summary>When Redis does not answer, nobody is known to be offline, so the call goes on.</summary>
+    [Fact]
+    public async Task Presence_outage_keeps_calls()
+    {
+        var key = await _context.OpenDirectAsync();
+        var call = await _context.Calls.StartAsync(1, key, isVideo: false);
+        await _context.Calls.AcceptAsync(2, call.CallId);
+        _context.Presence.IsDown = true;
+
+        await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow);
+        await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddMinutes(5));
+        Assert.Equal("joined", LastUpdate.State);
     }
 
     /// <summary>A group call survives one person leaving, and a late member joins the running call.</summary>

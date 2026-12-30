@@ -35,6 +35,7 @@ public sealed partial class ChatAdapter : IChatPort
     private readonly ChatAccessPolicy _access;
     private readonly IUserRepository _users;
     private readonly IUserFollowRepository _follows;
+    private readonly IUserBlockRepository _blocks;
     private readonly IChatConversationRepository _conversations;
     private readonly IChatMessageStore _messages;
     private readonly IMinioFileStoragePort _files;
@@ -43,12 +44,14 @@ public sealed partial class ChatAdapter : IChatPort
     private readonly IChatRealtime _realtime;
     private readonly IChatPresence _presence;
     private readonly IChatOnceGuard _onceGuard;
+    private readonly ChatRateLimiter _rateLimiter;
     private readonly ILogger<ChatAdapter> _logger;
 
     public ChatAdapter(
         ChatAccessPolicy access,
         IUserRepository users,
         IUserFollowRepository follows,
+        IUserBlockRepository blocks,
         IChatConversationRepository conversations,
         IChatMessageStore messages,
         IMinioFileStoragePort files,
@@ -57,11 +60,13 @@ public sealed partial class ChatAdapter : IChatPort
         IChatRealtime realtime,
         IChatPresence presence,
         IChatOnceGuard onceGuard,
+        ChatRateLimiter rateLimiter,
         ILogger<ChatAdapter> logger)
     {
         _access = access ?? throw new ArgumentNullException(nameof(access));
         _users = users ?? throw new ArgumentNullException(nameof(users));
         _follows = follows ?? throw new ArgumentNullException(nameof(follows));
+        _blocks = blocks ?? throw new ArgumentNullException(nameof(blocks));
         _conversations = conversations ?? throw new ArgumentNullException(nameof(conversations));
         _messages = messages ?? throw new ArgumentNullException(nameof(messages));
         _files = files ?? throw new ArgumentNullException(nameof(files));
@@ -70,6 +75,7 @@ public sealed partial class ChatAdapter : IChatPort
         _realtime = realtime ?? throw new ArgumentNullException(nameof(realtime));
         _presence = presence ?? throw new ArgumentNullException(nameof(presence));
         _onceGuard = onceGuard ?? throw new ArgumentNullException(nameof(onceGuard));
+        _rateLimiter = rateLimiter ?? throw new ArgumentNullException(nameof(rateLimiter));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -78,11 +84,13 @@ public sealed partial class ChatAdapter : IChatPort
     /// the Cassandra write; Kafka, the inbox preview and the search index are handled in the background.
     /// </summary>
     /// <exception cref="ValidationException">The body, reply target or attachments are invalid.</exception>
+    /// <exception cref="TooManyRequestsException">The user sends too fast.</exception>
     public async Task<ChatMessageDto> SendMessageAsync(int userId, SendMessageRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         ValidateBody(userId, request);
+        _rateLimiter.RequireWrite(userId);
 
         var access = await _access.RequireAsync(userId, request.ConversationKey, cancellationToken);
         await _access.EnsureCanContactAsync(access, cancellationToken);
@@ -111,8 +119,9 @@ public sealed partial class ChatAdapter : IChatPort
         if (request.ReplyTo is not null)
         {
             // Looking it up inside this conversation also rejects replies to messages from other chats.
-            _ = await _messages.FindAsync(request.ConversationKey, request.ReplyTo.SentAtUtc, request.ReplyTo.MessageId, cancellationToken)
-                ?? throw new ValidationException("Tin nhắn được trả lời không tồn tại.");
+            var quoted = await _messages.FindAsync(request.ConversationKey, request.ReplyTo.SentAtUtc, request.ReplyTo.MessageId, cancellationToken);
+            if (quoted is null || quoted.State == ChatMessageState.Deleted)
+                throw new ValidationException("Tin nhắn được trả lời không tồn tại hoặc đã bị xóa.");
         }
 
         var message = ChatMessage.Create(
@@ -149,8 +158,10 @@ public sealed partial class ChatAdapter : IChatPort
         ArgumentNullException.ThrowIfNull(request);
         ValidateContentLength(request.NewContent);
         if (string.IsNullOrWhiteSpace(request.NewContent)) throw new ValidationException("Nội dung tin nhắn là bắt buộc.");
+        _rateLimiter.RequireWrite(userId);
 
         var (access, message) = await RequireOwnMessageAsync(userId, request.ConversationKey, request.Message, cancellationToken);
+        await _access.EnsureCanContactAsync(access, cancellationToken);
         message.Edit(request.NewContent, DateTimeOffset.UtcNow);
         return await StoreChangeAsync(message, access, cancellationToken);
     }
@@ -188,8 +199,10 @@ public sealed partial class ChatAdapter : IChatPort
         ArgumentNullException.ThrowIfNull(request);
         if (request.Emoji is not null && !AllowedReactions.Contains(request.Emoji))
             throw new ValidationException("Biểu cảm không được hỗ trợ.");
+        _rateLimiter.RequireWrite(userId);
 
         var access = await _access.RequireAsync(userId, request.ConversationKey, cancellationToken);
+        await _access.EnsureCanContactAsync(access, cancellationToken);
         var message = await RequireMessageAsync(request.ConversationKey, request.Message, cancellationToken);
         if (message.State == ChatMessageState.Deleted) throw new ValidationException("Tin nhắn đã bị xóa.");
 
@@ -209,6 +222,7 @@ public sealed partial class ChatAdapter : IChatPort
     {
         if (files is not { Count: > 0 and <= MaxImagesPerMessage })
             throw new ValidationException($"Chọn từ 1 đến {MaxImagesPerMessage} ảnh.");
+        _rateLimiter.RequireWrite(userId);
 
         // Check every file before storing any, so a rejected batch leaves nothing behind.
         var types = new List<(string Extension, string ContentType)>(files.Count);
@@ -235,18 +249,63 @@ public sealed partial class ChatAdapter : IChatPort
     public async Task<IReadOnlyList<ConvertstationResultModel>> GetInboxAsync(int userId, Paganation paganation, CancellationToken cancellationToken = default)
     {
         await _conversations.EnsureCommunityConversationsAsync(userId, cancellationToken);
-        var rows = await _conversations.GetInboxAsync(userId, paganation, cancellationToken);
+        return await AddLiveDetailsAsync(
+            userId, await _conversations.GetInboxAsync(userId, paganation, cancellationToken: cancellationToken), cancellationToken);
+    }
 
+    /// <inheritdoc />
+    /// <exception cref="NotFoundException">The conversation is missing or the user is not in it.</exception>
+    public async Task<ConvertstationResultModel> GetConversationAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
+    {
+        var rows = await _conversations.GetInboxAsync(userId, new Paganation { Page = 1, Limit = 1 }, conversationKey, cancellationToken);
+        return (await AddLiveDetailsAsync(userId, rows, cancellationToken)).SingleOrDefault()
+            ?? throw new NotFoundException("Không tìm thấy cuộc trò chuyện.");
+    }
+
+    /// <inheritdoc />
+    public async Task SetMutedAsync(int userId, Guid conversationKey, bool isMuted, CancellationToken cancellationToken = default)
+    {
+        var access = await _access.RequireAsync(userId, conversationKey, cancellationToken);
+        await _conversations.SetMutedAsync(access.Conversation, userId, isMuted, cancellationToken);
+        // Only the user's other tabs need to know.
+        await _realtime.SendAsync([userId], ChatEvents.ConversationChanged, new { ConversationKey = conversationKey });
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ValidationException">The user tried to block themselves.</exception>
+    public async Task SetBlockedAsync(int userId, Guid targetPublicId, bool isBlocked, CancellationToken cancellationToken = default)
+    {
+        var target = await _users.GetUserByPublicIdAsync(targetPublicId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy người dùng.");
+        if (target.Id == userId) throw new ValidationException("Không thể chặn chính mình.");
+        await _blocks.SetAsync(userId, target.Id, isBlocked, cancellationToken);
+
+        var conversation = await _conversations.GetDirectConversationAsync(userId, target.Id, cancellationToken);
+        if (conversation is null) return;
+        await _realtime.SendAsync([userId], ChatEvents.ConversationChanged, new { conversation.ConversationKey });
+        if (!isBlocked) return;
+
+        // The other side is not told about the block; the blocker just appears to have gone offline.
+        var user = await _users.GetByIdAsync(userId, cancellationToken);
+        await _realtime.SendAsync([target.Id], ChatEvents.PresenceChanged, new { user!.PublicId, IsOnline = false, LastSeenAtUtc = (DateTimeOffset?)null });
+    }
+
+    /// <summary>Adds unread counts, presence and signed avatar links to inbox rows.</summary>
+    private async Task<IReadOnlyList<ConvertstationResultModel>> AddLiveDetailsAsync(int userId, List<ConvertstationResultModel> rows, CancellationToken cancellationToken)
+    {
+        var presence = await GetPresenceAsync(rows.Where(x => !x.IsPresenceHidden).Select(x => x.TargetUserId).OfType<int>());
         // The SQL context is no longer used here, so Cassandra and MinIO can be called in parallel.
         return await Task.WhenAll(rows.Select(async row =>
         {
             var readFrom = new DateTimeOffset(DateTime.SpecifyKind(row.ReadFromUtc, DateTimeKind.Utc));
+            var state = presence.GetValueOrDefault(row.TargetUserId ?? 0);
             return row with
             {
                 UnreadCount = row.LastMessageAtUtc > readFrom
                     ? await _messages.CountUnreadAsync(row.ConversationKey, userId, readFrom, UnreadLimit, cancellationToken)
                     : 0,
-                IsOnline = row.TargetUserId is { } targetId && _presence.IsOnline(targetId),
+                IsOnline = state?.IsOnline ?? false,
+                LastSeenAtUtc = state?.LastSeenAtUtc,
                 AvatarUrl = await ToUrlAsync(row.AvatarKey)
             };
         }));
@@ -291,7 +350,7 @@ public sealed partial class ChatAdapter : IChatPort
         var target = await _users.GetUserByPublicIdAsync(targetPublicId, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy người dùng.");
         if (target.Id == userId) throw new ValidationException("Không thể trò chuyện với chính mình.");
-        await _access.EnsureMutualFollowAsync(userId, [target.Id], cancellationToken);
+        await _access.EnsureContactableAsync(userId, [target.Id], cancellationToken);
 
         var (conversation, _) = await _conversations.GetOrCreateDirectConversationAsync(userId, target.Id, userId, cancellationToken);
         return conversation.ConversationKey;
@@ -303,6 +362,7 @@ public sealed partial class ChatAdapter : IChatPort
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateTitleLength(request.Title);
+        _rateLimiter.RequireWrite(userId);
         var memberIds = await RequireInvitableAsync(userId, request.ParticipantPublicIds, cancellationToken);
         if (memberIds.Count < 2) throw new ValidationException("Nhóm cần ít nhất 3 thành viên.");
         if (memberIds.Count + 1 > MaxGroupMembers) throw new ValidationException($"Nhóm tối đa {MaxGroupMembers} thành viên.");
@@ -330,6 +390,7 @@ public sealed partial class ChatAdapter : IChatPort
     /// <summary>Adds people to a group. Any member may invite their own mutual follows.</summary>
     public async Task AddGroupMembersAsync(int userId, Guid conversationKey, IReadOnlyList<Guid> publicIds, CancellationToken cancellationToken = default)
     {
+        _rateLimiter.RequireWrite(userId);
         var conversation = await RequireGroupAsync(userId, conversationKey, cancellationToken);
         var memberIds = await RequireInvitableAsync(userId, publicIds, cancellationToken);
         var current = await _access.GetMemberIdsAsync(conversation, cancellationToken);
@@ -359,8 +420,10 @@ public sealed partial class ChatAdapter : IChatPort
     public async Task<IReadOnlyList<ChatMemberDto>> GetMembersAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
     {
         var access = await _access.RequireAsync(userId, conversationKey, cancellationToken);
-        return await Task.WhenAll(access.Conversation.Participants
-            .Where(x => x.LeftAtUtc == null)
+        var members = access.Conversation.Participants.Where(x => x.LeftAtUtc == null).ToList();
+        var hidden = await _blocks.GetBlockedEitherWayAsync(userId, members.Select(x => x.UserId).ToList(), cancellationToken);
+        var presence = await GetPresenceAsync(members.Select(x => x.UserId).Except(hidden));
+        return await Task.WhenAll(members
             .OrderBy(x => x.JoinedAtUtc)
             .Select(async x => new ChatMemberDto
             {
@@ -370,36 +433,61 @@ public sealed partial class ChatAdapter : IChatPort
                 NickName = x.NickName,
                 AvatarUrl = await ToUrlAsync(x.User.ProfileImageUrl),
                 IsOwner = access.Conversation.Kind == ChatConversationKind.Group && access.Conversation.CreatedByUserId == x.UserId,
-                IsOnline = _presence.IsOnline(x.UserId),
+                IsOnline = presence.GetValueOrDefault(x.UserId)?.IsOnline ?? false,
+                LastSeenAtUtc = presence.GetValueOrDefault(x.UserId)?.LastSeenAtUtc,
                 LastReadAtUtc = x.LastReadAtUtc is { } readAt ? new DateTimeOffset(DateTime.SpecifyKind(readAt, DateTimeKind.Utc)) : null
             }));
     }
 
     /// <summary>Marks everything up to now as read and tells small conversations about it.</summary>
-    public async Task MarkReadAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
+    /// <exception cref="TooManyRequestsException">The user marks conversations far faster than a person can read.</exception>
+    public async Task MarkReadAsync(int userId, Guid conversationKey, DateTimeOffset readUpToUtc, CancellationToken cancellationToken = default)
     {
+        if (!_rateLimiter.TrySignal(userId)) throw new TooManyRequestsException();
         var access = await _access.RequireAsync(userId, conversationKey, cancellationToken);
-        var readAt = DateTimeOffset.UtcNow;
-        await _conversations.MarkReadAsync(access.Conversation, userId, readAt.UtcDateTime, cancellationToken);
-        await SignalSmallConversationAsync(access, ChatEvents.Read,
-            new { ConversationKey = conversationKey, UserId = userId, ReadAtUtc = readAt }, cancellationToken);
+        // A time in the future would mark messages as seen that do not exist yet.
+        var now = DateTimeOffset.UtcNow;
+        var readAt = readUpToUtc < now ? readUpToUtc : now;
+        if (!await _conversations.MarkReadAsync(access.Conversation, userId, readAt.UtcDateTime, cancellationToken)) return;
+
+        var payload = new { ConversationKey = conversationKey, UserId = userId, ReadAtUtc = readAt };
+        // Clears the unread badge on the reader's other tabs and devices.
+        await _realtime.SendAsync([userId], ChatEvents.Read, payload);
+        await SignalSmallConversationAsync(access, ChatEvents.Read, payload, cancellationToken);
     }
 
     /// <summary>Tells the other members of a small conversation that the user is typing.</summary>
     public async Task NotifyTypingAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
     {
+        if (!_rateLimiter.TrySignal(userId)) return;
         var access = await _access.RequireAsync(userId, conversationKey, cancellationToken);
         await SignalSmallConversationAsync(access, ChatEvents.Typing,
             new { ConversationKey = conversationKey, UserId = userId, DisplayName = access.ActorNickName ?? access.Actor.DisplayName }, cancellationToken);
     }
 
     /// <summary>Tells the user's 1-1 partners that they came online or went offline.</summary>
-    public async Task NotifyPresenceAsync(int userId, bool isOnline, CancellationToken cancellationToken = default)
+    public async Task NotifyPresenceAsync(int userId, CancellationToken cancellationToken = default)
     {
         var partnerIds = await _conversations.GetDirectPartnerIdsAsync(userId, cancellationToken);
         var user = await _users.GetByIdAsync(userId, cancellationToken);
         if (partnerIds.Count == 0 || user is null) return;
-        await _realtime.SendAsync(partnerIds, ChatEvents.PresenceChanged, new { user.PublicId, IsOnline = isOnline });
+        // Read last, so a user who came back in the meantime is announced as online.
+        var state = (await _presence.GetAsync([userId]))[userId];
+        await _realtime.SendAsync(partnerIds, ChatEvents.PresenceChanged, new { user.PublicId, state.IsOnline, state.LastSeenAtUtc });
+    }
+
+    /// <summary>Reads presence for display. When it is unavailable everyone looks offline, but chats still open.</summary>
+    private async Task<IReadOnlyDictionary<int, ChatPresenceState>> GetPresenceAsync(IEnumerable<int> userIds)
+    {
+        try
+        {
+            return await _presence.GetAsync(userIds.ToList());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Presence could not be read.");
+            return new Dictionary<int, ChatPresenceState>();
+        }
     }
 
     /// <summary>Finds mutual follows by name; these are the only people a user can message or invite.</summary>
@@ -418,6 +506,7 @@ public sealed partial class ChatAdapter : IChatPort
         var nickName = request.NickName?.Trim();
         if (nickName is { Length: > MaxNickNameLength })
             throw new ValidationException($"Biệt danh tối đa {MaxNickNameLength} ký tự.");
+        _rateLimiter.RequireWrite(userId);
 
         var conversation = (await _access.RequireAsync(userId, request.ConversationKey, cancellationToken)).Conversation;
         var targetUserId = request.UserIdTarget
@@ -517,7 +606,7 @@ public sealed partial class ChatAdapter : IChatPort
         var users = await _users.GetByPublicIdsAsync(distinct, cancellationToken);
         if (users.Count != distinct.Length) throw new NotFoundException("Không tìm thấy người dùng.");
         var ids = users.Select(x => x.Id).Where(id => id != userId).ToArray();
-        await _access.EnsureMutualFollowAsync(userId, ids, cancellationToken);
+        await _access.EnsureContactableAsync(userId, ids, cancellationToken);
         return ids;
     }
 
@@ -533,6 +622,7 @@ public sealed partial class ChatAdapter : IChatPort
     private async Task SignalSmallConversationAsync(ChatAccess access, string eventName, object payload, CancellationToken cancellationToken)
     {
         if (access.Conversation.Kind == ChatConversationKind.Community) return;
+        if (!await _access.CanContactAsync(access, cancellationToken)) return;
         var memberIds = await _access.GetMemberIdsAsync(access.Conversation, cancellationToken);
         if (memberIds.Count > MaxMembersForSignals) return;
         await _realtime.SendAsync(memberIds.Where(id => id != access.Actor.Id), eventName, payload);

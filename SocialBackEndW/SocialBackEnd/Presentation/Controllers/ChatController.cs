@@ -32,6 +32,31 @@ public sealed class ChatController : ControllerBase
     public async Task<IActionResult> GetInbox([FromQuery] Paganation paganation, CancellationToken cancellationToken)
         => Success(await _chatPort.GetInboxAsync(UserId, paganation, cancellationToken));
 
+    [HttpGet("conversations/{conversationKey:guid}")]
+    public async Task<IActionResult> GetConversation(Guid conversationKey, CancellationToken cancellationToken)
+        => Success(await _chatPort.GetConversationAsync(UserId, conversationKey, cancellationToken));
+
+    [HttpPut("conversations/{conversationKey:guid}/mute")]
+    public async Task<IActionResult> SetMuted(Guid conversationKey, [FromBody] SetMutedRequest request, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetMutedAsync(UserId, conversationKey, request.IsMuted, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpPut("blocks/{targetPublicId:guid}")]
+    public async Task<IActionResult> Block(Guid targetPublicId, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetBlockedAsync(UserId, targetPublicId, true, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpDelete("blocks/{targetPublicId:guid}")]
+    public async Task<IActionResult> Unblock(Guid targetPublicId, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetBlockedAsync(UserId, targetPublicId, false, cancellationToken);
+        return Success(true);
+    }
+
     [HttpGet("messages")]
     public async Task<IActionResult> GetMessages(
         [FromQuery] Guid conversationKey,

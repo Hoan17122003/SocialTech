@@ -21,19 +21,6 @@ namespace SocialBackEnd.Tests;
 
 public sealed class ChatInfrastructureTests
 {
-    /// <summary>Closing one of two tabs keeps the user online.</summary>
-    [Fact]
-    public void Presence_counts_connections()
-    {
-        var presence = new ChatPresence();
-        Assert.True(presence.Connect(1));
-        Assert.False(presence.Connect(1));
-        Assert.False(presence.Disconnect(1));
-        Assert.True(presence.IsOnline(1));
-        Assert.True(presence.Disconnect(1));
-        Assert.False(presence.IsOnline(1));
-    }
-
     /// <summary>The token opens only the requested room and is refused without a real secret.</summary>
     [Fact]
     public void LiveKit_token_is_scoped_to_one_room()

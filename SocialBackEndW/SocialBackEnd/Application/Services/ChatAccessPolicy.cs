@@ -45,25 +45,34 @@ public sealed class ChatAccessPolicy
         throw new NotFoundException("Không tìm thấy cuộc trò chuyện.");
     }
 
-    /// <summary>Requires a direct conversation's two users to still follow each other; other kinds pass.</summary>
-    /// <exception cref="ValidationException">The users no longer follow each other.</exception>
+    /// <summary>Requires a direct conversation's two users to still be allowed to contact each other; other kinds pass.</summary>
+    /// <exception cref="ValidationException">They no longer follow each other, or one blocked the other.</exception>
     public async Task EnsureCanContactAsync(ChatAccess access, CancellationToken cancellationToken = default)
     {
-        if (access.Conversation.Kind != ChatConversationKind.Direct) return;
+        if (!await CanContactAsync(access, cancellationToken)) throw CannotContact();
+    }
+
+    /// <summary>Non-throwing form of <see cref="EnsureCanContactAsync"/>, for signals that are simply skipped.</summary>
+    public async Task<bool> CanContactAsync(ChatAccess access, CancellationToken cancellationToken = default)
+    {
+        if (access.Conversation.Kind != ChatConversationKind.Direct) return true;
         var otherId = access.Conversation.DirectUserLowId == access.Actor.Id
             ? access.Conversation.DirectUserHighId!.Value
             : access.Conversation.DirectUserLowId!.Value;
-        await EnsureMutualFollowAsync(access.Actor.Id, [otherId], cancellationToken);
+        return (await _follows.GetContactableIdsAsync(access.Actor.Id, [otherId], cancellationToken)).Count > 0;
     }
 
-    /// <summary>Requires every target to follow the user and be followed back.</summary>
-    /// <exception cref="ValidationException">At least one target is not a mutual follow.</exception>
-    public async Task EnsureMutualFollowAsync(int userId, IReadOnlyCollection<int> targetIds, CancellationToken cancellationToken = default)
+    /// <summary>Requires every target to be a mutual follow without a block in either direction.</summary>
+    /// <exception cref="ValidationException">At least one target may not be contacted.</exception>
+    public async Task EnsureContactableAsync(int userId, IReadOnlyCollection<int> targetIds, CancellationToken cancellationToken = default)
     {
-        var mutual = await _follows.GetMutualFollowIdsAsync(userId, targetIds, cancellationToken);
-        if (targetIds.Except(mutual).Any())
-            throw new ValidationException("Chỉ có thể trò chuyện khi cả hai theo dõi nhau.");
+        var allowed = await _follows.GetContactableIdsAsync(userId, targetIds, cancellationToken);
+        if (targetIds.Except(allowed).Any()) throw CannotContact();
     }
+
+    // One text for both reasons, so a blocked user cannot tell that they were blocked.
+    private static ValidationException CannotContact()
+        => new("Không thể liên hệ người này. Hai người cần theo dõi lẫn nhau và không chặn nhau.");
 
     /// <summary>
     /// Returns the current members. Resolved from SQL on every event, so someone who left or

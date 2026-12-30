@@ -39,6 +39,7 @@ public sealed record ChatMemberDto
     public string? AvatarUrl { get; init; }
     public bool IsOwner { get; init; }
     public bool IsOnline { get; init; }
+    public DateTimeOffset? LastSeenAtUtc { get; init; }
     public DateTimeOffset? LastReadAtUtc { get; init; }
 }
 
