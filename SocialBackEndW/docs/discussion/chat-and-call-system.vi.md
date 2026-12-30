@@ -31,6 +31,8 @@ Các tài liệu chat cũ trong thư mục này (`chat-design-strategies-seminar
 | Trả lời, thả biểu cảm, sửa, xóa với mọi người | Có | Có | Có |
 | Tìm tin nhắn (Ctrl+F) | Có | Có | Có |
 | Số tin chưa đọc | Có | Có | Có |
+| Tắt thông báo | Có | Có | Có |
+| Chặn người dùng | Có | Không | Không |
 | Đang gõ, đã xem | Có | Nhóm tối đa 20 người | Không |
 | Biệt danh | Có | Có | Không |
 | Quản lý thành viên | Không | Đổi tên, thêm, xóa, rời nhóm | Quản lý ở phần cộng đồng |
@@ -53,7 +55,8 @@ flowchart LR
     C --> A
     A --> S[(MySQL: hội thoại, thành viên)]
     A --> K[(Cassandra: tin nhắn, biểu cảm)]
-    A --> R[(Redis: chống gửi trùng)]
+    A --> R[(Redis: chống gửi trùng, online)]
+    H <-->|backplane giữa các server| R
     A --> M[(MinIO: ảnh)]
     A -->|hàng đợi trong bộ nhớ| W[SideEffectWorker]
     W --> Q[Kafka] --> P[SideEffectProcessor]
@@ -190,14 +193,22 @@ Biểu cảm ở bảng riêng `chat_message_reactions`, khóa gồm người d�
 
 ## 8. Chưa đọc, đã xem, đang gõ, online
 
+> Phần này chỉ tóm tắt. Phân tích từng bước, biểu đồ và các hướng khác nằm ở [presence-and-read-receipts.vi.md](presence-and-read-receipts.vi.md).
+
 - **Chưa đọc**: MySQL lưu *mốc đã đọc* của từng người. Số chưa đọc là số tin của người khác sau mốc đó. Chỉ cần ghi một dòng khi đọc, thay vì ghi trạng thái cho từng tin và từng người.
-- **Đã xem**: FE chỉ báo đã đọc khi tab **đang hiển thị**. Mở sẵn ở tab nền thì không tính.
+- **Đã xem**: chỉ tính khi tab đang hiển thị, cửa sổ đang được chọn **và** danh sách đang ở cuối. FE gửi giờ của tin mới nhất đang hiện, và mốc chỉ tiến chứ không lùi.
 - **Đang gõ**: gửi tối đa một lần mỗi 3 giây, tự biến mất sau 4 giây. Không cần sự kiện "ngừng gõ" vốn hay bị mất khi đứt mạng.
-- **Online**: đếm số kết nối của mỗi người. Đóng một trong hai tab thì vẫn online.
+- **Online**: mỗi kết nối giữ một lease 30 giây trong Redis và được gia hạn mỗi 10 giây. Đóng tab thì chờ 10 giây rồi mới báo offline, nên F5 không làm nhấp nháy. Server chết thì lease tự hết hạn.
+- **Tắt thông báo**: hội thoại vẫn đếm tin chưa đọc nhưng không cộng vào số trên thanh đầu trang.
+- **Chặn**: hai bên không nhắn, không gọi được trong chat 1-1 và không thấy trạng thái của nhau. Người bị chặn không được báo là mình bị chặn. Nhóm chung vẫn hoạt động bình thường.
 
 Nhóm trên 20 người không phát "đang gõ" và "đã xem": mỗi lần gõ sẽ nhân lên theo số thành viên.
 
-**Keyword:** last-read watermark, presence, Page Visibility API, throttle vs debounce, heartbeat
+### Giới hạn tốc độ
+
+`ChatRateLimiter` cấp cho mỗi người một "xô" 20 lượt, đầy lại 1 lượt mỗi giây, dùng cho gửi tin, thả biểu cảm và gọi. Tín hiệu nhỏ (đang gõ, đã xem) có xô riêng: 30 lượt, đầy lại 10 lượt mỗi giây. Người dùng thường không chạm tới, còn script gửi liên tục thì bị chặn với lỗi 429.
+
+**Keyword:** last-read watermark, presence, Page Visibility API, throttle vs debounce, heartbeat, lease, token bucket
 
 ## 9. Tìm kiếm tin nhắn
 
@@ -325,9 +336,14 @@ Những chỗ dễ sai:
 | Ai cũng thêm được người lạ vào nhóm | Không kiểm tra theo dõi lẫn nhau | Kiểm tra khi tạo và khi mời |
 | Người bị xóa vẫn nhận tin | Vẫn còn trong SignalR group | Gửi theo danh sách thành viên hiện tại |
 | Người nhận bị ngắt kết nối khi người gửi tải lại trang | Truyền `CancellationToken` của người gửi vào `SendAsync`; SignalR đóng kết nối nhận khi việc ghi bị hủy | `IChatRealtime.SendAsync` không nhận token nữa |
+| Tải inbox mất khoảng 1,6 giây khi có 200.000 hội thoại | Truy vấn lọc từ bảng hội thoại nên MySQL đọc mọi hội thoại trong hệ thống | Bắt đầu từ các dòng thành viên của chính người dùng, vốn có index theo `UserId`. Người ở trong cộng đồng 100.000 thành viên: 71 ms |
+| Tin Kafka xử lý lỗi bị bỏ qua mãi mãi | Consumer gặp lỗi vẫn đọc tiếp | Thử 3 lần với sự kiện lặp lại được, sau đó đưa vào topic `socialtech.dead-letter` |
+| Chỉ thấy 100 hội thoại đầu | FE không tải thêm | Tải tiếp khi cuộn, mỗi trang 50 |
+| "Đã xem" khi người nhận chưa nhìn thấy tin | Chỉ xét tab đang hiển thị, và đánh dấu tới giờ hiện tại | Xét cả cửa sổ và vị trí cuộn, đánh dấu tới giờ của tin đang hiện |
+| Trả lời được vào tin đã xóa | Không kiểm tra | `SendMessageAsync` từ chối |
 | Kết nối lần đầu lỗi thì chat chết tới khi tải lại | `withAutomaticReconnect` không áp dụng cho lần `start()` đầu | FE tự thử lại mỗi 5 giây |
 
-Lỗi thứ hai từ dưới lên chỉ lộ ra khi chạy hai trình duyệt thật cùng lúc. Unit test không thấy được, vì lỗi nằm ở hành vi của thư viện.
+Lỗi người nhận bị ngắt kết nối chỉ lộ ra khi chạy hai trình duyệt thật cùng lúc. Unit test không thấy được, vì lỗi nằm ở hành vi của thư viện.
 
 **Migration `AddUniqueCommunityChatConversation`**: EF sinh lệnh xóa index cũ trước rồi mới tạo index mới. MySQL từ chối vì khóa ngoại đang dùng index cũ, nên thứ tự đã được đổi bằng tay. Trước khi chạy, kiểm tra dữ liệu trùng:
 
@@ -337,6 +353,24 @@ WHERE CommunityId IS NOT NULL GROUP BY CommunityId HAVING COUNT(*) > 1;
 ```
 
 Có kết quả thì phải gộp các dòng đó trước, nếu không migration sẽ dừng.
+
+### Thông báo và liên kết tới bài viết
+
+Mỗi thông báo giờ lưu loại (`Type`), bài viết (`PostId`) và bình luận (`CommentId`) đã sinh ra nó. Nhờ khóa ngoại này:
+
+- Bấm vào thông báo mở đúng bài và cuộn tới đúng bình luận.
+- Xóa bài hoặc bình luận thì thông báo liên quan mất theo, không còn link chết.
+- Kafka gửi lại một sự kiện thì không sinh thông báo trùng.
+
+| Lỗi | Cách sửa |
+|---|---|
+| Tự bình luận bài của mình cũng nhận thông báo | Bỏ qua khi người gây ra và người nhận là một |
+| Bài nháp vẫn được báo cho người theo dõi | Chỉ báo bài `Published` |
+| Giờ hiện lệch 7 tiếng | Gửi kèm múi giờ UTC |
+| Mở bảng thông báo là mọi thứ thành đã đọc | Chỉ đánh dấu khi bấm vào hoặc chọn "Đọc tất cả" |
+| "Xóa hết" chỉ xóa trên màn hình | Xóa trên server |
+| Người dùng sau trên cùng máy đọc được thông báo cũ | Không lưu vào `localStorage` nữa |
+| Bình luận trả lời được gắn vào bài khác | Bình luận cha phải tồn tại và thuộc đúng bài |
 
 **Keyword:** CancellationToken ownership, SignalR HubConnectionContext abort, EF Core migration foreign key index
 
@@ -370,7 +404,7 @@ Có kết quả thì phải gộp các dòng đó trước, nếu không migrati
    bash run.sh
    ```
 
-4. Lần đầu, tạo bảng MySQL từ máy có .NET SDK:
+4. Lần đầu và sau mỗi lần có migration mới, cập nhật MySQL từ máy có .NET SDK. Phần chat và thông báo có ba migration: `AddUniqueCommunityChatConversation`, `AddUserBlocksAndCommunityMute`, `LinkNotificationsToSource`:
 
    ```bash
    cd SocialBackEnd && dotnet ef database update
@@ -415,17 +449,18 @@ Cần HTTPS (Caddy hoặc Nginx đứng trước) để dùng được micro và
 cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 ```
 
-33 test chạy service và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit.
+64 test chạy service và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Năm test cần Redis thật và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
 
 | Phần | Đã kiểm tra bằng | Chưa kiểm tra |
 |---|---|---|
-| Nghiệp vụ backend | 33 test tự động | |
-| Giao diện, realtime | 23 kịch bản trên Edge với 3 người dùng | Firefox, Safari |
-| Gọi thoại, video | LiveKit 1.14.1 thật, camera giả, 2 và 3 người | 20 người, mạng khác nhau, TURN |
+| Nghiệp vụ backend | 64 test tự động | |
+| Online, đã xem trên hai server | Hai tiến trình backend, Redis 7.0.11 thật, có tắt đột ngột một server | Redis Cluster, nhiều nghìn kết nối |
+| Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc | Firefox, Safari |
+| Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người | 20 người, mạng khác nhau, TURN |
 | Tìm kiếm | Elasticsearch 7.17.5 thật (một node), 100.000 tin | Cụm 3 node trong compose |
-| Lệnh Cassandra, Redis, MinIO, Kafka | | Chưa chạy với server thật |
+| Lệnh Cassandra, MinIO, Kafka | | Chưa chạy với server thật |
 | Docker | `docker compose config`, tên image, `npm ci` cho Linux (chạy thử) | Chưa build image, chưa chạy trên Ubuntu |
-| Migration | Chỉ tạo file | Chưa chạy trên MySQL |
+| Migration | Chạy cả 21 file trên MySQL 8.0.45 trống | Database đang có dữ liệu |
 
 ### Checklist khi có đủ dịch vụ
 
@@ -443,14 +478,16 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 
 | Giới hạn | Khi nào cần xử lý | Cách làm |
 |---|---|---|
-| Trạng thái online và cuộc gọi nằm trong bộ nhớ của một server | Khi chạy từ 2 backend | SignalR Redis backplane; chuyển `ChatPresence`, `CallRegistry` sang Redis |
+| Cuộc gọi (`CallRegistry`) và giới hạn tốc độ (`ChatRateLimiter`) nằm trong bộ nhớ của một server | Khi chạy từ 2 backend | Chuyển sang Redis; load balancer cần sticky session cho SignalR. Online và tin nhắn đã chạy được trên nhiều server |
+| Redis ngừng thì không gửi được tin và mất realtime | Khi cần độ sẵn sàng cao | Redis Sentinel hoặc Cluster |
+| Không ai đọc topic `socialtech.dead-letter` | Khi vận hành thật | Cảnh báo khi topic có tin, công cụ gửi lại |
 | Backend khởi động lại thì mất trạng thái cuộc gọi đang diễn ra | Khi triển khai thường xuyên | Như trên |
 | Người bị xóa khỏi nhóm giữa cuộc gọi vẫn ở trong phòng tới khi tắt máy | Khi cần kiểm duyệt chặt | Gọi API `RemoveParticipant` của LiveKit |
 | Không có TURN | Khi người dùng ở mạng công ty chặn UDP và cổng 7881 | Bật TURN/TLS của LiveKit ở cổng 443 |
 | Chép tối đa 10.000 tin vào chỉ mục cho mỗi hội thoại cũ | Khi hội thoại dài hơn | Job reindex riêng |
 | Nhảy tới tin cũ nạp mọi trang ở giữa, tối đa 2.000 tin | Khi lịch sử rất dài | API tải "cửa sổ" quanh một tin |
 | FE vẽ mọi tin đã tải | Khi cuộn hàng nghìn tin bị giật | List virtualization |
-| Chưa có: gửi file, tin thoại, chặn người dùng, chia sẻ màn hình, thông báo đẩy khi đóng trang | Khi có nhu cầu | |
+| Chưa có: gửi file, tin thoại, chia sẻ màn hình, thông báo đẩy khi đóng trang | Khi có nhu cầu | |
 
 ### Nguồn tham khảo
 
