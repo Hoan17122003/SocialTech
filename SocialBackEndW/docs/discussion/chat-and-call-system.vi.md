@@ -251,6 +251,8 @@ FE chờ 200 ms sau lần gõ cuối rồi mới tìm, và hủy yêu cầu cũ 
 
 ## 10. Gọi thoại và video
 
+> Phần này chỉ tóm tắt. Phân tích từng bước, đánh đổi và các cách tối ưu nằm ở [voice-and-video-call.vi.md](voice-and-video-call.vi.md).
+
 ### Hai đường riêng biệt
 
 - **Báo hiệu (signaling)**: ai gọi ai, đổ chuông, nhận, từ chối, kết thúc. Đi qua `ChatHub`, do backend quyết định.
@@ -271,7 +273,7 @@ sequenceDiagram
     S-->>B: Token vào phòng
     S->>A: call.updated (joined)
     B->>L: Kết nối
-    A->>S: ExitCall
+    A->>S: Rời cuộc gọi (HTTP keepalive)
     S->>B: call.updated (isEnded)
     S->>S: Ghi "Cuộc gọi video · 05:12" vào chat
 ```
@@ -279,7 +281,7 @@ sequenceDiagram
 ### Các luật
 
 - Không ai nhận trong **45 giây** thì thành cuộc gọi nhỡ.
-- Mất kết nối dưới **30 giây** vẫn giữ cuộc gọi, lâu hơn thì bị đưa ra.
+- Tải lại hoặc đóng trang thì rời cuộc gọi ngay. Mất mạng thì chờ **30 giây** kể từ lúc bị coi là offline rồi mới bị đưa ra.
 - Mỗi người chỉ ở một cuộc gọi. Người đang bận sẽ không đổ chuông.
 - Cuộc gọi nhóm vẫn tiếp tục khi có người rời. Thành viên vào muộn bằng cách bấm nút gọi.
 - Token chỉ mở **một phòng**, sống 5 phút (chỉ cần lúc kết nối lần đầu).
@@ -341,6 +343,8 @@ Những chỗ dễ sai:
 | Chỉ thấy 100 hội thoại đầu | FE không tải thêm | Tải tiếp khi cuộn, mỗi trang 50 |
 | "Đã xem" khi người nhận chưa nhìn thấy tin | Chỉ xét tab đang hiển thị, và đánh dấu tới giờ hiện tại | Xét cả cửa sổ và vị trí cuộn, đánh dấu tới giờ của tin đang hiện |
 | Trả lời được vào tin đã xóa | Không kiểm tra | `SendMessageAsync` từ chối |
+| Tải lại trang khi đang gọi làm cuộc gọi treo mãi | Không báo server; trang mới vẫn online nên không bị dọn | Rời cuộc gọi bằng request HTTP `keepalive` khi trang đóng |
+| Gọi lần đầu trên `localhost` không kết nối được | Xin quyền micro sau khi kết nối, trong khi trình duyệt giấu địa chỉ nội bộ tới lúc có quyền | Xin quyền trước |
 | Kết nối lần đầu lỗi thì chat chết tới khi tải lại | `withAutomaticReconnect` không áp dụng cho lần `start()` đầu | FE tự thử lại mỗi 5 giây |
 
 Lỗi người nhận bị ngắt kết nối chỉ lộ ra khi chạy hai trình duyệt thật cùng lúc. Unit test không thấy được, vì lỗi nằm ở hành vi của thư viện.
@@ -455,7 +459,7 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 |---|---|---|
 | Nghiệp vụ backend | 64 test tự động | |
 | Online, đã xem trên hai server | Hai tiến trình backend, Redis 7.0.11 thật, có tắt đột ngột một server | Redis Cluster, nhiều nghìn kết nối |
-| Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc | Firefox, Safari |
+| Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc; 15 lần rời trang khi đang gọi | Firefox, Safari |
 | Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người | 20 người, mạng khác nhau, TURN |
 | Tìm kiếm | Elasticsearch 7.17.5 thật (một node), 100.000 tin | Cụm 3 node trong compose |
 | Lệnh Cassandra, MinIO, Kafka | | Chưa chạy với server thật |
