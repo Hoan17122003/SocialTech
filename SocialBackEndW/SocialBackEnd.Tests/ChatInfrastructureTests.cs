@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Confluent.Kafka;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
@@ -15,6 +16,7 @@ using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Infrastructure.chat;
+using SocialBackEnd.Infrastructure.Kafka;
 using SocialBackEnd.Presentation.Controllers;
 
 namespace SocialBackEnd.Tests;
@@ -93,4 +95,78 @@ public sealed class ChatInfrastructureTests
         Assert.IsType<NotFoundResult>(await controller.View(path, default));
         Assert.IsType<NotFoundResult>(await controller.Download(path, default));
     }
+
+    /// <summary>A database hiccup is retried, so the inbox preview is not lost and nothing is parked.</summary>
+    [Fact]
+    public async Task Consumer_retries_temporary_failures()
+    {
+        var (consumer, publisher, conversations) = CreateConsumer(failures: 2);
+        await consumer.ProcessAsync(ChatRecord(), default);
+
+        Assert.Equal(3, conversations.ReceivedCalls().Count());
+        await publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
+    }
+
+    /// <summary>A record that keeps failing is parked unchanged, even when the first attempt to park it fails.</summary>
+    [Fact]
+    public async Task Consumer_parks_records_that_keep_failing()
+    {
+        var (consumer, publisher, _) = CreateConsumer(failures: int.MaxValue);
+        var parked = 0;
+        publisher.PublishDeadLetterAsync(default!, default, default!, default!)
+            .ReturnsForAnyArgs(_ => ++parked == 1 ? Task.FromException(new TimeoutException()) : Task.CompletedTask);
+        var record = ChatRecord();
+        await consumer.ProcessAsync(record, default);
+
+        await publisher.Received(2).PublishDeadLetterAsync("chat", "key", record.Message.Value, Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>Events that send several e-mails are parked at once, because repeating them would mail people twice.</summary>
+    [Theory]
+    [InlineData("ArticleCreatedIntegrationEvent")]
+    public async Task Consumer_does_not_repeat_events_with_partial_effects(string eventType)
+    {
+        var (consumer, publisher, _) = CreateConsumer(failures: 0);
+        var record = Record(JsonSerializer.Serialize(new { eventType, occurredAtUtc = DateTime.UtcNow, payload = "{}" }, JsonSerializerOptions.Web));
+        Assert.Equal(1, await consumer.ProcessAsync(record, default));
+        await publisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
+    }
+
+    /// <summary>Text that is not an event cannot succeed later, so it is parked after one attempt.</summary>
+    [Fact]
+    public async Task Consumer_parks_unreadable_records()
+    {
+        var (consumer, publisher, _) = CreateConsumer(failures: 0);
+        Assert.Equal(1, await consumer.ProcessAsync(Record("not json"), default));
+        await publisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
+    }
+
+    private static (KafkaEventConsumer Consumer, IApplicationEventPublisher Publisher, IChatConversationRepository Conversations) CreateConsumer(int failures)
+    {
+        var conversations = Substitute.For<IChatConversationRepository>();
+        conversations.UpdateLastMessageIfNewerAsync(default, default!, default, default, default)
+            .ReturnsForAnyArgs(_ => failures-- > 0 ? throw new TimeoutException() : true);
+        var publisher = Substitute.For<IApplicationEventPublisher>();
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(conversations)
+            .AddSingleton(Substitute.For<IChatSearchIndex>())
+            .AddScoped<ChatSideEffectProcessor>()
+            .BuildServiceProvider();
+        var consumer = new KafkaEventConsumer(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new KafkaOptions()),
+            publisher, NullLogger<KafkaEventConsumer>.Instance) { RetryDelay = TimeSpan.Zero };
+        return (consumer, publisher, conversations);
+    }
+
+    private static ConsumeResult<string, string> ChatRecord()
+        => Record(JsonSerializer.Serialize(
+            new IntegrationEventEnvelope(
+                nameof(ChatMessageSentIntegrationEvent),
+                DateTime.UtcNow,
+                "key",
+                JsonSerializer.Serialize(ChatMessageSentIntegrationEvent.From(ChatMessage.Create(Guid.NewGuid(), 1, "hi")), JsonSerializerOptions.Web)),
+            JsonSerializerOptions.Web));
+
+    private static ConsumeResult<string, string> Record(string value)
+        => new() { Topic = "chat", Message = new Message<string, string> { Key = "key", Value = value } };
 }

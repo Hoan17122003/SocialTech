@@ -46,20 +46,13 @@ public class NotificationHub : Hub
     }
 
     public Task<IReadOnlyList<Common.DTOs.Notification.NotificationDto>> GetMyNotifications()
-    {
-        var userId = GetRequiredUserId();
-        return _notificationService.GetNotificationsAsync(userId, Context.ConnectionAborted);
-    }
+        => _notificationService.GetNotificationsAsync(GetRequiredUserId(), Context.ConnectionAborted);
 
     public Task<IReadOnlyList<int>> MarkNotificationAsRead(List<int> notificationIds)
-    {
-        var userId = GetRequiredUserId();
-        if (!int.TryParse(userId, out var userIdInt))
-        {
-            throw new HubException("Invalid user id.");
-        }
-        return _notificationService.MarkAsReadAsync(userIdInt, notificationIds, Context.ConnectionAborted);
-    }
+        => _notificationService.MarkAsReadAsync(GetRequiredUserId(), notificationIds, Context.ConnectionAborted);
+
+    public Task ClearMyNotifications()
+        => _notificationService.ClearAsync(GetRequiredUserId(), Context.ConnectionAborted);
 
     public Task JoinPostGroup(int postId)
     {
@@ -87,16 +80,8 @@ public class NotificationHub : Hub
 
     public static string GetCommentDisplayGroupName(int postId) => $"post:{postId}:comment-display";
 
-    private string GetRequiredUserId()
-    {
-        var userId = GetCurrentUserId();
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            throw new HubException("Unauthorized connection.");
-        }
-
-        return userId;
-    }
+    private int GetRequiredUserId()
+        => int.TryParse(GetCurrentUserId(), out var userId) ? userId : throw new HubException("Unauthorized connection.");
 
     private string? GetCurrentUserId()
     {

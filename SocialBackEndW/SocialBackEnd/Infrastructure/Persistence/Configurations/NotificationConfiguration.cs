@@ -13,7 +13,7 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         builder.HasKey(x => x.Id);
 
         builder.Property(x => x.Message)
-            .HasMaxLength(1000)
+            .HasMaxLength(Notification.MaxMessageLength)
             .IsRequired();
 
         builder.Property(x => x.IsRead)
@@ -28,6 +28,16 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         builder.HasOne(x => x.RecipientUser)
             .WithMany()
             .HasForeignKey(x => x.RecipientUserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.Post)
+            .WithMany()
+            .HasForeignKey(x => x.PostId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.Comment)
+            .WithMany()
+            .HasForeignKey(x => x.CommentId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }

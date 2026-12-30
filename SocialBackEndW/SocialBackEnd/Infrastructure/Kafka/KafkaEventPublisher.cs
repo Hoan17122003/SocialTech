@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
@@ -97,6 +98,19 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
             cancellationToken
         );
     }
+
+    /// <inheritdoc />
+    public Task PublishDeadLetterAsync(string sourceTopic, string? key, string value, string error, CancellationToken cancellationToken = default)
+        => _producer.ProduceAsync(_options.Topics.DeadLetter, new Message<string, string>
+        {
+            Key = key ?? string.Empty,
+            Value = value,
+            Headers = new Headers
+            {
+                { "source-topic", Encoding.UTF8.GetBytes(sourceTopic) },
+                { "error", Encoding.UTF8.GetBytes(error) }
+            }
+        }, cancellationToken);
 
     private async Task PublishAsync<TPayload>(string topic, TPayload payload, string? key, CancellationToken cancellationToken)
     {

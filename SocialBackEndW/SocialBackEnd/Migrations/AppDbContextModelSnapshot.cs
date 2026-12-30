@@ -484,6 +484,9 @@ namespace SocialBackEnd.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int");
 
+                    b.Property<int?>("CommentId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime(6)");
 
@@ -497,16 +500,26 @@ namespace SocialBackEnd.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("varchar(1000)");
 
+                    b.Property<int?>("PostId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("ReadAtUtc")
                         .HasColumnType("datetime(6)");
 
                     b.Property<int>("RecipientUserId")
                         .HasColumnType("int");
 
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("datetime(6)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CommentId");
+
+                    b.HasIndex("PostId");
 
                     b.HasIndex("RecipientUserId", "CreatedAtUtc");
 
@@ -761,7 +774,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 12, 30, 15, 32, 11, 358, DateTimeKind.Utc).AddTicks(6112),
+                            CreatedAtUtc = new DateTime(2026, 12, 30, 15, 53, 23, 967, DateTimeKind.Utc).AddTicks(7616),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1181,11 +1194,25 @@ namespace SocialBackEnd.Migrations
 
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.Notification", b =>
                 {
+                    b.HasOne("SocialBackEnd.Domain.Entities.Comment", "Comment")
+                        .WithMany()
+                        .HasForeignKey("CommentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("SocialBackEnd.Domain.Entities.Post", "Post")
+                        .WithMany()
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("SocialBackEnd.Domain.Entities.User", "RecipientUser")
                         .WithMany()
                         .HasForeignKey("RecipientUserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Comment");
+
+                    b.Navigation("Post");
 
                     b.Navigation("RecipientUser");
                 });

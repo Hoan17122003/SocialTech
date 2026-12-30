@@ -8,7 +8,7 @@ public static class Constant
     public const string PrefixRequestForgetPassword = "ForgetPassword:";
     public const string URLVALIDATEPASSWORD = "http://localhost:3000/forgetpassword-validate";
     public const string PrefixArticle = "http://localhost:3000/articles";
-    public const string PrefixAuthorLink = "https://yourapp.com/User/profile";
+    public const string PrefixAuthorLink = "http://localhost:3000/profile";
     public const string ReleativePathRoot = "";
     public static class GeminiConfigModel25Flash
     {
@@ -89,11 +89,8 @@ public static class Constant
     }
     public static class ResponseSetencesComment
     {
-        public const string MessageOfComment = """
-                    title : Bình luận của bạn vừa có phản hồi mới".
-                    body : <b>{0}</b> đã phản hồi bình luận của bạn - nội dung phản hồi : {1}
-        """;
-        public const string MessageOfArticle = " {0} đã bình luận vào bài viết của bạn: {1}";
+        public const string MessageOfComment = "{0} đã phản hồi bình luận của bạn: {1}";
+        public const string MessageOfArticle = "{0} đã bình luận vào bài viết của bạn: {1}";
         public const int ConfflictParamOfComment = 2;
     }
 

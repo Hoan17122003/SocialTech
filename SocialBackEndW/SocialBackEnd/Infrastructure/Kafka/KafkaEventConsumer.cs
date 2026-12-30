@@ -6,11 +6,12 @@ using Microsoft.Extensions.Options;
 using SocialBackend.Common.Events;
 using SocialBackEnd.Application.Notifications;
 using SocialBackEnd.Application.Ports.Inbound.notification;
-using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Constants;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Domain.Entities;
+using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Infrastructure.chat;
 
 namespace SocialBackEnd.Infrastructure.Kafka;
@@ -21,16 +22,33 @@ public sealed class KafkaEventConsumer : BackgroundService
     // để tạo scope mới mỗi lần xử lý message và resolve service scoped như email service.
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly KafkaOptions _options;
+    private readonly IApplicationEventPublisher _publisher;
     private readonly ILogger<KafkaEventConsumer> _logger;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private const int MaxAttempts = 3;
+
+    // Handlers that do one thing, or can safely do it again. The article handler sends one email per follower,
+    // so repeating it would send the first ones twice.
+    private static readonly HashSet<string> RepeatableEvents =
+    [
+        nameof(ChatMessageSentIntegrationEvent),
+        nameof(CommentCreatedIntegrationEvent),
+        nameof(WelcomeEmailRequestedIntegrationEvent),
+        nameof(ForgetPasswordEmailRequestedIntegrationEvent)
+    ];
+
+    /// <summary>Wait before the second attempt; later attempts wait longer.</summary>
+    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     public KafkaEventConsumer(
         IServiceScopeFactory serviceScopeFactory,
         IOptions<KafkaOptions> options,
+        IApplicationEventPublisher publisher,
         ILogger<KafkaEventConsumer> logger)
     {
         _serviceScopeFactory = serviceScopeFactory ?? throw new ArgumentNullException(nameof(serviceScopeFactory));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+        _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -76,6 +94,12 @@ public sealed class KafkaEventConsumer : BackgroundService
             {
                 Name = _options.Topics.ChatMessageSent,
                 NumPartitions = 3,
+                ReplicationFactor = 1
+            },
+            new TopicSpecification
+            {
+                Name = _options.Topics.DeadLetter,
+                NumPartitions = 1,
                 ReplicationFactor = 1
             }
         };
@@ -176,8 +200,8 @@ public sealed class KafkaEventConsumer : BackgroundService
                     continue;
                 }
 
-                // Chỉ commit offset sau khi handler chạy xong để tránh mất message khi xử lý lỗi.
-                HandleMessageAsync(result.Message.Value, stoppingToken).GetAwaiter().GetResult();
+                // Commit marks every earlier offset as done too, so a failed record must be parked before moving on.
+                ProcessAsync(result, stoppingToken).GetAwaiter().GetResult();
                 consumer.Commit(result);
             }
             catch (OperationCanceledException)
@@ -207,15 +231,62 @@ public sealed class KafkaEventConsumer : BackgroundService
         consumer.Close();
     }
 
-    private async Task HandleMessageAsync(string rawMessage, CancellationToken cancellationToken)
+    /// <summary>
+    /// Handles one record. Returns only when it was handled or parked in the dead-letter topic,
+    /// so the caller can commit its offset without losing it.
+    /// </summary>
+    /// <returns>How many times the handler ran.</returns>
+    /// <exception cref="OperationCanceledException">The app is stopping; Kafka delivers the record again.</exception>
+    public async Task<int> ProcessAsync(ConsumeResult<string, string> record, CancellationToken cancellationToken)
     {
-        // Message value là JSON của IntegrationEventEnvelope do producer tạo.
-        var envelope = JsonSerializer.Deserialize<IntegrationEventEnvelope>(rawMessage, JsonOptions);
-        if (envelope is null)
+        for (var attempt = 1; ; attempt++)
         {
-            throw new InvalidOperationException("Kafka message could not be deserialized.");
-        }
+            var isRepeatable = false;
+            try
+            {
+                // Message value là JSON của IntegrationEventEnvelope do producer tạo.
+                var envelope = JsonSerializer.Deserialize<IntegrationEventEnvelope>(record.Message.Value, JsonOptions)
+                    ?? throw new InvalidOperationException("Kafka message could not be deserialized.");
+                isRepeatable = RepeatableEvents.Contains(envelope.EventType);
+                await HandleMessageAsync(envelope, cancellationToken);
+                return attempt;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                if (isRepeatable && attempt < MaxAttempts)
+                {
+                    _logger.LogWarning(ex, "Kafka record {Position} failed on attempt {Attempt}; retrying.", record.TopicPartitionOffset, attempt);
+                    await Task.Delay(RetryDelay * attempt, cancellationToken);
+                    continue;
+                }
 
+                _logger.LogError(ex, "Kafka record {Position} failed and is moved to the dead-letter topic.", record.TopicPartitionOffset);
+                await ParkAsync(record, ex.Message, cancellationToken);
+                return attempt;
+            }
+        }
+    }
+
+    /// <summary>Repeats until the record is stored: skipping it here would lose it for good.</summary>
+    private async Task ParkAsync(ConsumeResult<string, string> record, string error, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                await _publisher.PublishDeadLetterAsync(record.Topic, record.Message.Key, record.Message.Value, error, cancellationToken);
+                return;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Kafka record {Position} could not be parked; trying again.", record.TopicPartitionOffset);
+                await Task.Delay(RetryDelay, cancellationToken);
+            }
+        }
+    }
+
+    private async Task HandleMessageAsync(IntegrationEventEnvelope envelope, CancellationToken cancellationToken)
+    {
         // Tạo scope mới cho mỗi message để lấy dependency scoped đúng vòng đời.
         using var scope = _serviceScopeFactory.CreateScope();
 
@@ -227,8 +298,8 @@ public sealed class KafkaEventConsumer : BackgroundService
          * - Tại sao cần: Kafka đảm bảo phân phối message theo dạng "at-least-once" (ít nhất một lần).
          *   Nếu consumer xử lý gửi email/notification thành công nhưng app crash hoặc mất kết nối 
          *   với Kafka trước khi kịp commit offset, Kafka sẽ phân phối lại message này sau khi restart.
-         * - Thực trạng dự án: Hiện tại hệ thống tiêu thụ (Consumer) gửi email và in-app notification ở đây 
-         *   CHƯA có idempotency guard. Nếu nhận tin trùng lặp, user sẽ nhận duplicate email/notification.
+         * - Thực trạng dự án: Thông báo in-app đã chống trùng theo (người nhận, loại, bài viết, bình luận)
+         *   trong InAppNotificationService. Email thì CHƯA: nếu nhận tin trùng lặp, user sẽ nhận 2 email.
          * - Hướng giải quyết (Roadmap đề xuất):
          *   1. Sử dụng một bảng lưu trữ sự kiện đã xử lý (ví dụ: `ProcessedEvents` trong MySQL hoặc Redis).
          *   2. Khi nhận message, kiểm tra Event ID (hoặc Correlation ID) trong Store:
@@ -274,19 +345,28 @@ public sealed class KafkaEventConsumer : BackgroundService
                         CreateDate = payload.CreateDate
                     };
 
-                    foreach (var emailUserFollow in payload.EmailUserFollow)
-                    {
-                        await emailService.SendEmailAsync(emailUserFollow, model, cancellationToken);
-                    }
-
-                    var notificationMessage = $"{payload.NameAuthor} Vừa đăng bài viết mới: {payload.Title}";
+                    // In-app first: sending emails is slow and must not hold back or stop the notifications.
+                    var notificationMessage = $"{payload.NameAuthor} vừa đăng bài viết mới: {payload.Title}";
                     foreach (var followerUserId in payload.FollowerUserIds.Distinct())
                     {
                         await inAppNotificationService.SendNotificationAsync(
-                            followerUserId.ToString(),
-                            notificationMessage,
-                            cancellationToken);
+                            followerUserId, NotificationType.ArticlePublished, payload.ArticleId, null, notificationMessage, cancellationToken);
                     }
+
+                    var emailErrors = new List<Exception>();
+                    foreach (var emailUserFollow in payload.EmailUserFollow)
+                    {
+                        try
+                        {
+                            await emailService.SendEmailAsync(emailUserFollow, model, cancellationToken);
+                        }
+                        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            emailErrors.Add(ex);
+                        }
+                    }
+                    if (emailErrors.Count > 0)
+                        throw new AggregateException($"{emailErrors.Count} of {payload.EmailUserFollow.Count} article emails failed.", emailErrors);
 
                     _logger.LogInformation(
                         "Handled article-created event for article {ArticleId} by author {AuthorId}; sent realtime notifications to {FollowerCount} followers",
@@ -299,37 +379,24 @@ public sealed class KafkaEventConsumer : BackgroundService
                 {
                     var payload = DeserializePayload<CommentCreatedIntegrationEvent>(envelope);
                     var inAppNotificationService = scope.ServiceProvider.GetRequiredService<INotification>();
-                    var notificationRepository = scope.ServiceProvider.GetRequiredService<INotificationRepository>();
 
-                    var notificationMessageOfArticle = string.Format(
-                        Constant.ResponseSetencesComment.MessageOfArticle,
-                        payload.CommentAuthorDisplayName,
-                        payload.CommentBody);
-
-                    var notificationMessage = string.Empty;
-                    if (payload.ParentCommentId.HasValue)
+                    // Someone who wrote both the article and the parent comment is told once, about the reply.
+                    var repliedToUserId = payload.ParentCommentAuthorId;
+                    if (repliedToUserId is { } parentAuthorId && parentAuthorId != payload.CommentAuthorId)
                     {
-                        notificationMessage = string.Format(
-                            Constant.ResponseSetencesComment.MessageOfComment,
-                            payload.CommentAuthorDisplayName,
-                            payload.CommentBody);
+                        await inAppNotificationService.SendNotificationAsync(
+                            parentAuthorId, NotificationType.CommentReply, payload.ArticleId, payload.CommentId,
+                            string.Format(Constant.ResponseSetencesComment.MessageOfComment, payload.CommentAuthorDisplayName, payload.CommentBody),
+                            cancellationToken);
                     }
 
-                    if (payload.ParentCommentId.HasValue && payload.ParentCommentAuthorId.HasValue)
+                    if (payload.ArticleAuthorId != payload.CommentAuthorId && payload.ArticleAuthorId != repliedToUserId)
                     {
-                        if (payload.ParentCommentAuthorId.Value != payload.CommentAuthorId)
-                        {
-                            await inAppNotificationService.SendNotificationAsync(
-                                payload.ParentCommentAuthorId.Value.ToString(),
-                                notificationMessage,
-                                cancellationToken);
-                        }
+                        await inAppNotificationService.SendNotificationAsync(
+                            payload.ArticleAuthorId, NotificationType.ArticleComment, payload.ArticleId, payload.CommentId,
+                            string.Format(Constant.ResponseSetencesComment.MessageOfArticle, payload.CommentAuthorDisplayName, payload.CommentBody),
+                            cancellationToken);
                     }
-
-                    await inAppNotificationService.SendNotificationAsync(
-                        payload.ArticleAuthorId.ToString(),
-                        notificationMessageOfArticle,
-                        cancellationToken);
 
                     await inAppNotificationService.SendCommentRealtimeUpdateAsync(
                         payload.ArticleId,
@@ -342,8 +409,7 @@ public sealed class KafkaEventConsumer : BackgroundService
                             authorAvatarUrl = payload.CommentAuthorAvatarUrl,
                             body = payload.CommentBody,
                             attachments = Array.Empty<string>(),
-                            createdAtUtc = payload.CreateDate,
-                            isPermissionEdit = true
+                            createdAtUtc = payload.CreateDate
                         },
                         cancellationToken);
 
