@@ -2,9 +2,9 @@
 
 import type { ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { Room } from 'livekit-client';
+import type { LocalTrack, Room } from 'livekit-client';
 import { startRingtone } from '@/features/call/ringtone';
-import { getChatError } from '@/features/chat/chat-api';
+import { chatApi, getChatError } from '@/features/chat/chat-api';
 import type { CallIncoming, CallJoin, CallUpdated } from '@/features/chat/contracts';
 import { useChat } from '@/providers/chat-provider';
 
@@ -64,8 +64,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
     const exitOnServer = useCallback(
         // If this fails the server drops the user itself once the connection has been gone for 30 seconds.
-        (callId: string) => void invoke('ExitCall', callId).catch(() => undefined),
-        [invoke],
+        (callId: string) => void chatApi.exitCall(callId).catch(() => undefined),
+        [],
     );
 
     /** Asks the server to start or accept, then connects to the media room. */
@@ -84,10 +84,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
             let callId: string | null = null;
             try {
                 // Loaded on demand so pages without a call do not download the media library.
-                const { Room, RoomEvent } = await import('livekit-client');
+                const { createLocalTracks, DisconnectReason, Room, RoomEvent } = await import('livekit-client');
                 const call = await request();
                 callId = call.callId;
-                const room = new Room({ adaptiveStream: true, dynacast: true });
+                const room = new Room({
+                    adaptiveStream: true,
+                    dynacast: true,
+                    // The library would disconnect first and hide from the pagehide handler below which call to exit.
+                    disconnectOnPageLeave: false,
+                });
                 const isCurrent = () => roomRef.current?.room === room;
                 roomRef.current = { callId: call.callId, room };
 
@@ -98,25 +103,37 @@ export function CallProvider({ children }: { children: ReactNode }) {
                             : current,
                     );
                 room.on(RoomEvent.ParticipantConnected, markAnswered);
-                room.on(RoomEvent.Disconnected, () => {
+                room.on(RoomEvent.Disconnected, (reason) => {
                     // Not our own hang-up: the network failed or the call was opened in another tab.
                     if (!isCurrent()) return;
                     leaveRoom();
+                    // Joining in another tab closes this room, but the user is still in the call.
+                    if (reason !== DisconnectReason.DUPLICATE_IDENTITY) exitOnServer(call.callId);
                     showNotice('Cuộc gọi đã bị ngắt kết nối.');
                 });
                 setActive({ ...call, title, room, status: 'connecting', answeredAt: null });
 
-                await room.connect(call.serverUrl, call.token);
-                if (!isCurrent()) return void room.disconnect();
-                if (room.remoteParticipants.size > 0) markAnswered();
-                else setActive((current) => (current?.room === room ? { ...current, status: 'ringing' } : current));
-
+                // Asked for before connecting: until the user allows a device, browsers hide local network
+                // addresses from WebRTC, and a media server on the same machine cannot be reached.
+                const tracks: LocalTrack[] = [];
+                for (const options of call.isVideo ? [{ audio: true }, { video: true }] : [{ audio: true }]) {
+                    try {
+                        tracks.push(...(await createLocalTracks(options)));
+                    } catch (error) {
+                        // Without a device the user can still listen, so the call goes on.
+                        showNotice(getMediaError(error));
+                    }
+                }
                 try {
-                    await room.localParticipant.setMicrophoneEnabled(true);
-                    if (call.isVideo) await room.localParticipant.setCameraEnabled(true);
-                } catch (error) {
-                    // Without a device the user can still listen, so the call goes on.
-                    showNotice(getMediaError(error));
+                    if (!isCurrent()) return;
+                    await room.connect(call.serverUrl, call.token);
+                    if (!isCurrent()) return void room.disconnect();
+                    if (room.remoteParticipants.size > 0) markAnswered();
+                    else setActive((current) => (current?.room === room ? { ...current, status: 'ringing' } : current));
+                    await Promise.all(tracks.map((track) => room.localParticipant.publishTrack(track)));
+                } finally {
+                    // After a hang-up in between, nothing else would turn the microphone and camera off.
+                    if (!isCurrent()) tracks.forEach((track) => track.stop());
                 }
                 if (!isCurrent()) void room.disconnect();
             } catch (error) {
@@ -164,6 +181,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
         leaveRoom();
         if (callId) exitOnServer(callId);
     }, [exitOnServer, leaveRoom]);
+
+    // A reloaded page is online again at once, so the server would keep its user in the call forever.
+    useEffect(() => {
+        window.addEventListener('pagehide', hangUp);
+        return () => window.removeEventListener('pagehide', hangUp);
+    }, [hangUp]);
 
     useEffect(() => {
         if (!connection) return;

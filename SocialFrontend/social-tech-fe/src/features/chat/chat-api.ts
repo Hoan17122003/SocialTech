@@ -40,6 +40,10 @@ export const chatApi = {
             ? httpClient.put(`/api/Chat/blocks/${targetPublicId}`, {}, quiet)
             : httpClient.delete(`/api/Chat/blocks/${targetPublicId}`, quiet),
 
+    /** Keepalive lets the request finish after the page that sent it is gone. */
+    exitCall: (callId: string) =>
+        httpClient.post(`/api/Chat/calls/${callId}/exit`, {}, { ...quiet, keepalive: true }),
+
     getMessages(conversationKey: string, take: number, beforeUtc?: string) {
         const params = new URLSearchParams({ conversationKey, take: String(take) });
         if (beforeUtc) params.set('beforeUtc', beforeUtc);

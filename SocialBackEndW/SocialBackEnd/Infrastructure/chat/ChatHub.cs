@@ -64,10 +64,6 @@ public sealed class ChatHub : Hub
     public Task<CallJoinDto> AcceptCall(Guid callId)
         => _callPort.AcceptAsync(ParseCurrentUserId(), callId, Context.ConnectionAborted);
 
-    /// <summary>Declines a ringing call or leaves a joined one.</summary>
-    public Task ExitCall(Guid callId)
-        => _callPort.ExitAsync(ParseCurrentUserId(), callId, CancellationToken.None);
-
     /// <summary>Presence is cosmetic: a Redis or database problem here must not refuse the connection.</summary>
     private async Task TryUpdatePresenceAsync(int userId, Func<Task> update)
     {

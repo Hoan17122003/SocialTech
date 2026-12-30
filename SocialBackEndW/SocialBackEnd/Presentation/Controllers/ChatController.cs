@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SocialBackEnd.Application.Ports.Inbound.Call;
 using SocialBackEnd.Application.Ports.Inbound.Chat;
 using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.chat;
@@ -54,6 +55,14 @@ public sealed class ChatController : ControllerBase
     public async Task<IActionResult> Unblock(Guid targetPublicId, CancellationToken cancellationToken)
     {
         await _chatPort.SetBlockedAsync(UserId, targetPublicId, false, cancellationToken);
+        return Success(true);
+    }
+
+    /// <summary>Declines or leaves a call. HTTP and not the hub, because only an HTTP request survives the closing of the page.</summary>
+    [HttpPost("calls/{callId:guid}/exit")]
+    public async Task<IActionResult> ExitCall(Guid callId, [FromServices] ICallPort callPort)
+    {
+        await callPort.ExitAsync(UserId, callId, CancellationToken.None);
         return Success(true);
     }
 
