@@ -18,8 +18,13 @@ public sealed class CallSession
     public static readonly TimeSpan RingTimeout = TimeSpan.FromSeconds(45);
     public static readonly TimeSpan OfflineGrace = TimeSpan.FromSeconds(30);
 
+    /// <summary>Shorter than OfflineGrace, because the media server has already waited before it reports a loss.</summary>
+    public static readonly TimeSpan MediaGrace = TimeSpan.FromSeconds(10);
+
     private readonly Dictionary<int, CallParticipantState> _participants = [];
     private readonly Dictionary<int, DateTimeOffset> _offlineSince = [];
+    private readonly Dictionary<int, string> _mediaSessions = [];
+    private readonly Dictionary<int, DateTimeOffset> _mediaLostSince = [];
 
     public Guid Id { get; } = Guid.NewGuid();
     public Guid ConversationKey { get; }
@@ -61,6 +66,7 @@ public sealed class CallSession
     /// <summary>Joins a user. Returns false when the call is already full.</summary>
     public bool TryJoin(int userId, DateTimeOffset now)
     {
+        _mediaLostSince.Remove(userId);
         if (FindState(userId) == CallParticipantState.Joined) return true;
         if (JoinedCount >= MaxParticipants) return false;
         _participants[userId] = CallParticipantState.Joined;
@@ -81,7 +87,24 @@ public sealed class CallSession
         return next;
     }
 
-    /// <summary>Applies the ring timeout and drops users who stayed offline longer than the grace period.</summary>
+    /// <summary>
+    /// Records what the media server reports. A loss only counts for the user's newest session:
+    /// after opening the call in a second tab, the end of the first tab's session arrives late.
+    /// </summary>
+    public void SetMediaConnected(int userId, string sessionId, bool isConnected, DateTimeOffset now)
+    {
+        if (isConnected)
+        {
+            _mediaSessions[userId] = sessionId;
+            _mediaLostSince.Remove(userId);
+        }
+        else if (_mediaSessions.GetValueOrDefault(userId, sessionId) == sessionId)
+        {
+            _mediaLostSince.TryAdd(userId, now);
+        }
+    }
+
+    /// <summary>Applies the ring timeout and drops users who stayed offline or without media longer than the grace periods.</summary>
     public IReadOnlyList<(int UserId, CallParticipantState State)> Expire(DateTimeOffset now, Func<int, bool> isOnline)
     {
         var changes = new List<(int, CallParticipantState)>();
@@ -93,7 +116,9 @@ public sealed class CallSession
             }
             else if (state == CallParticipantState.Joined)
             {
-                if (isOnline(userId)) _offlineSince.Remove(userId);
+                if (_mediaLostSince.TryGetValue(userId, out var lostAt) && now - lostAt >= MediaGrace)
+                    changes.Add((userId, CallParticipantState.Left));
+                else if (isOnline(userId)) _offlineSince.Remove(userId);
                 else if (!_offlineSince.TryAdd(userId, now) && now - _offlineSince[userId] >= OfflineGrace)
                     changes.Add((userId, CallParticipantState.Left));
             }

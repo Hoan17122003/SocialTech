@@ -63,7 +63,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     }, []);
 
     const exitOnServer = useCallback(
-        // If this fails the server drops the user itself once the connection has been gone for 30 seconds.
+        // If this fails, LiveKit still tells the server that the user is gone, only later.
         (callId: string) => void chatApi.exitCall(callId).catch(() => undefined),
         [],
     );

@@ -101,6 +101,15 @@ public sealed class CallAdapter : ICallPort
     }
 
     /// <inheritdoc />
+    public void SetMediaConnected(Guid callId, int userId, string sessionId, bool isConnected)
+        => _registry.Use(calls =>
+        {
+            // Only recorded: ExpireAsync drops the user unless the connection comes back in time.
+            calls.GetValueOrDefault(callId)?.SetMediaConnected(userId, sessionId, isConnected, DateTimeOffset.UtcNow);
+            return true;
+        });
+
+    /// <inheritdoc />
     public async Task ExpireAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var joined = _registry.Use(calls => calls.Values

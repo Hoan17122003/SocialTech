@@ -79,6 +79,60 @@ public sealed class CallAdapterTests : IDisposable
         Assert.Equal("joined", LastUpdate.State);
     }
 
+    /// <summary>A closed tab ends the call although another tab keeps the user online; a quick reconnect does not.</summary>
+    [Fact]
+    public async Task Lost_media_drops_an_online_user()
+    {
+        var call = await StartAnsweredCallAsync();
+        var now = DateTimeOffset.UtcNow;
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
+
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
+        await _context.Calls.ExpireAsync(now.AddMinutes(1));
+        Assert.Equal("joined", LastUpdate.State);
+
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", false);
+        await _context.Calls.ExpireAsync(now.AddSeconds(5));
+        Assert.Equal("joined", LastUpdate.State);
+        await _context.Calls.ExpireAsync(now.AddSeconds(15));
+        Assert.Equal(("left", 2, true), (LastUpdate.State, LastUpdate.UserId, LastUpdate.IsEnded));
+    }
+
+    /// <summary>When a second tab takes over, the late "left" of the first tab must not end the call.</summary>
+    [Fact]
+    public async Task Late_event_of_a_replaced_tab_is_ignored()
+    {
+        var call = await StartAnsweredCallAsync();
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+
+        await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Equal("joined", LastUpdate.State);
+    }
+
+    /// <summary>Someone who comes back is not dropped for the time before; events for unknown calls and users do nothing.</summary>
+    [Fact]
+    public async Task Rejoining_clears_lost_media()
+    {
+        var call = await StartAnsweredCallAsync();
+        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+        await _context.Calls.AcceptAsync(2, call.CallId);
+        _context.Calls.SetMediaConnected(call.CallId, 9, "PA_9", false);
+        _context.Calls.SetMediaConnected(Guid.NewGuid(), 1, "PA_8", false);
+
+        await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Equal("joined", LastUpdate.State);
+    }
+
+    private async Task<CallJoinDto> StartAnsweredCallAsync()
+    {
+        _context.Presence.Online.UnionWith([1, 2]);
+        var call = await _context.Calls.StartAsync(1, await _context.OpenDirectAsync(), isVideo: false);
+        return await _context.Calls.AcceptAsync(2, call.CallId);
+    }
+
     /// <summary>A group call survives one person leaving, and a late member joins the running call.</summary>
     [Fact]
     public async Task Group_call_continues_and_accepts_late_join()

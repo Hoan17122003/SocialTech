@@ -287,6 +287,14 @@ services:
           use_external_ip: false
           # IP mà trình duyệt gửi hình/tiếng tới. 127.0.0.1 chỉ dùng được trên chính máy này.
           node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+        # Báo cho backend biết ai vào và rời cuộc gọi. Không tới được thì backend tự suy ra, chỉ chậm hơn.
+        webhook:
+          api_key: "${LIVEKIT_API_KEY:-}"
+          urls:
+            - ${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5019/api/calls/livekit-webhook}
+    extra_hosts:
+      # Trên Linux tên này không có sẵn như ở Docker Desktop.
+      - "host.docker.internal:host-gateway"
     networks:
       - SocialNetwork
     deploy:

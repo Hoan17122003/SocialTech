@@ -60,6 +60,7 @@ public static class ServiceDependencyInjection
         services.AddSingleton<CallRegistry>();
         services.AddSingleton<ChatRateLimiter>();
         services.AddSingleton<ICallTokenIssuer, LiveKitTokenIssuer>();
+        services.AddSingleton<LiveKitWebhookVerifier>();
         services.AddScoped<ICallPort, CallAdapter>();
         services.AddHostedService<CallTimeoutWorker>();
         services.AddScoped<IEmailPortOut, MailAdapter>();
