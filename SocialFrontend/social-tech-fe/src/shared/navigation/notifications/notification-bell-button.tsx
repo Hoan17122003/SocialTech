@@ -11,6 +11,7 @@ export function NotificationBellButton({ isOpen, onClick, unreadCount }: Notific
         <button
             type="button"
             onClick={onClick}
+            aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
             className={cn(
                 'relative flex cursor-pointer items-center justify-center rounded-full border border-[var(--line)] bg-[var(--surface)] p-2 text-[var(--foreground)] shadow-sm transition-all hover:scale-110 hover:border-[var(--line-hover)] hover:bg-[var(--surface-strong)] active:scale-95',
                 isOpen && 'border-[var(--line-hover)] shadow-md',
@@ -31,7 +32,7 @@ export function NotificationBellButton({ isOpen, onClick, unreadCount }: Notific
                 />
             </svg>
             {unreadCount > 0 && (
-                <span className="absolute -right-1.5 -top-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-red-500 text-[9px] font-extrabold text-white shadow-sm ring-2 ring-[var(--surface)]">
+                <span className="absolute -right-1.5 -top-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-extrabold text-white shadow-sm ring-2 ring-[var(--surface)]">
                     {unreadCount}
                 </span>
             )}

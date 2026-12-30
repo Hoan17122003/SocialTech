@@ -154,6 +154,14 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
         };
     }, [articleId, loadComments]);
 
+    // A notification links to "#comment-12"; the browser looked for it before the comments were loaded.
+    useEffect(() => {
+        if (!article || isLoadingComments) return;
+        const target = document.getElementById(window.location.hash.slice(1));
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'center' });
+    }, [article, isLoadingComments]);
+
     // Realtime comments subscription via SignalR NotificationHub
     useEffect(() => {
         const connection = createNotificationHubConnection();
@@ -458,7 +466,9 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                         return (
                                             <div
                                                 key={comment.id}
-                                                className={`flex gap-3.5 items-start p-4 rounded-2xl border transition-all ${
+                                                id={`comment-${comment.id}`}
+                                                tabIndex={-1}
+                                                className={`scroll-mt-24 outline-none focus:ring-2 focus:ring-[var(--accent)] flex gap-3.5 items-start p-4 rounded-2xl border transition-all ${
                                                     comment.isOptimistic
                                                         ? 'bg-[var(--accent)]/5 border-[var(--accent)]/30 opacity-75'
                                                         : 'bg-[var(--background-soft)] border-[var(--line)] hover:border-[var(--accent)]/20'
