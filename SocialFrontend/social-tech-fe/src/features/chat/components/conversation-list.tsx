@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/common/utils/cn';
 import { formatChatListTime } from '@/common/utils/format-date';
 import { chatApi, getChatError } from '@/features/chat/chat-api';
 import { ChatAvatar } from '@/features/chat/components/chat-avatar';
+import { ChatIcon } from '@/features/chat/components/chat-icon';
 import type { ChatCandidate, Conversation } from '@/features/chat/contracts';
 import { CONVERSATION_KIND } from '@/features/chat/contracts';
 import { useChat } from '@/providers/chat-provider';
@@ -41,7 +42,7 @@ type ConversationListProps = { selectedKey?: string | null; onOpened?: () => voi
 
 /** Search box, filters and inbox. Shared by the /chat page and the header popover. */
 export function ConversationList({ selectedKey, onOpened, className }: ConversationListProps) {
-    const { inbox, isInboxLoaded, currentUserId, openChat, openDirect } = useChat();
+    const { inbox, isInboxLoaded, hasMoreInbox, loadMoreInbox, currentUserId, openChat, openDirect } = useChat();
     const [query, setQuery] = useState('');
     const [kind, setKind] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -112,6 +113,11 @@ export function ConversationList({ selectedKey, onOpened, className }: Conversat
                     />
                 ))}
 
+                {hasMoreInbox && (
+                    // Remounting per page makes the observer fire again when a filter leaves the list short.
+                    <LoadMore key={inbox.length} onLoad={loadMoreInbox} />
+                )}
+
                 {text && people.length > 0 && (
                     <p className="px-2 pt-3 text-xs font-semibold text-[var(--muted)]">Bắt đầu trò chuyện mới</p>
                 )}
@@ -128,7 +134,7 @@ export function ConversationList({ selectedKey, onOpened, className }: Conversat
                         </button>
                     ))}
 
-                {conversations.length === 0 && (!text || (candidates && people.length === 0)) && (
+                {conversations.length === 0 && !hasMoreInbox && (!text || (candidates && people.length === 0)) && (
                     <p className="px-4 py-10 text-center text-sm text-[var(--muted)]">
                         {!isInboxLoaded
                             ? 'Đang tải...'
@@ -141,6 +147,40 @@ export function ConversationList({ selectedKey, onOpened, className }: Conversat
                 )}
             </div>
         </div>
+    );
+}
+
+/** Loads the next page when it scrolls into view. After an error it waits for a click instead of looping. */
+function LoadMore({ onLoad }: { onLoad: () => Promise<void> }) {
+    const ref = useRef<HTMLButtonElement>(null);
+    const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+
+    function load() {
+        setStatus('loading');
+        onLoad().then(
+            () => setStatus('idle'),
+            () => setStatus('failed'),
+        );
+    }
+
+    useEffect(() => {
+        const button = ref.current;
+        if (!button || status !== 'idle') return;
+        const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && load());
+        observer.observe(button);
+        return () => observer.disconnect();
+    });
+
+    return (
+        <button
+            ref={ref}
+            type="button"
+            disabled={status === 'loading'}
+            onClick={load}
+            className="w-full cursor-pointer p-3 text-center text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+        >
+            {status === 'loading' ? 'Đang tải...' : status === 'failed' ? 'Không tải được. Thử lại' : 'Xem thêm'}
+        </button>
     );
 }
 
@@ -163,6 +203,11 @@ function ConversationRow({ conversation, isMine, isSelected, onClick }: Conversa
             <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-sm font-semibold">{title}</span>
+                    {conversation.isMuted && (
+                        <span role="img" aria-label="Đã tắt thông báo" className="mr-auto self-center">
+                            <ChatIcon name="bellOff" className="h-3.5 w-3.5 text-[var(--muted)]" />
+                        </span>
+                    )}
                     <span className="shrink-0 text-[11px] text-[var(--muted)]">
                         {formatChatListTime(conversation.lastMessageAtUtc)}
                     </span>
@@ -181,7 +226,12 @@ function ConversationRow({ conversation, isMine, isSelected, onClick }: Conversa
                     {unread > 0 && (
                         <span
                             aria-label={`${unread} tin chưa đọc`}
-                            className="min-w-5 shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-center text-[11px] font-bold text-white"
+                            className={cn(
+                                'min-w-5 shrink-0 rounded-full px-1.5 py-0.5 text-center text-[11px] font-bold',
+                                conversation.isMuted
+                                    ? 'bg-[var(--bg-hover)] text-[var(--muted)]'
+                                    : 'bg-[var(--accent)] text-white',
+                            )}
                         >
                             {unread > 99 ? '99+' : unread}
                         </span>

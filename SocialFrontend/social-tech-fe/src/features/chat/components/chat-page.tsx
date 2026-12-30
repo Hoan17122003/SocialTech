@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { APP_ROUTES } from '@/common/constants/app-routes';
 import { cn } from '@/common/utils/cn';
@@ -12,12 +12,19 @@ import { useChat } from '@/providers/chat-provider';
 
 /** Two panes on wide screens; on phones the list and the conversation replace each other. */
 export function ChatPage() {
-    const { inbox, isInboxLoaded } = useChat();
+    const { inbox, isInboxLoaded, ensureConversation } = useChat();
     const router = useRouter();
     // The open conversation lives in the URL, so reload, back and shared links keep working.
     const selectedKey = useSearchParams().get('c');
     const selected = inbox.find((x) => x.conversationKey === selectedKey);
     const [isCreating, setIsCreating] = useState(false);
+    const [missingKey, setMissingKey] = useState<string | null>(null);
+
+    // The link may point to a conversation that is older than the loaded part of the list.
+    const isMissing = isInboxLoaded && selectedKey !== null && !selected;
+    useEffect(() => {
+        if (isMissing) ensureConversation(selectedKey).catch(() => setMissingKey(selectedKey));
+    }, [ensureConversation, isMissing, selectedKey]);
 
     return (
         <main className="mx-auto flex h-[calc(100dvh-4rem)] max-w-7xl gap-4 p-3 lg:p-5">
@@ -58,8 +65,10 @@ export function ChatPage() {
                     <div className="flex h-full flex-col items-center justify-center gap-3 text-[var(--muted)]">
                         <ChatIcon name="chat" className="h-12 w-12 opacity-50" />
                         <p className="text-sm">
-                            {selectedKey && isInboxLoaded
-                                ? 'Bạn không còn ở trong cuộc trò chuyện này.'
+                            {selectedKey
+                                ? selectedKey === missingKey
+                                    ? 'Không mở được cuộc trò chuyện này. Có thể bạn không còn ở trong đó.'
+                                    : 'Đang tải...'
                                 : 'Chọn một cuộc trò chuyện để bắt đầu.'}
                         </p>
                     </div>

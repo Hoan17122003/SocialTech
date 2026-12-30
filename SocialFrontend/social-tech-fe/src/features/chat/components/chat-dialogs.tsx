@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { chatApi, getChatError } from '@/features/chat/chat-api';
 import { ChatAvatar } from '@/features/chat/components/chat-avatar';
@@ -14,6 +15,9 @@ const fieldClass =
     'w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]';
 const primaryClass =
     'cursor-pointer rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-40';
+
+const secondaryClass =
+    'cursor-pointer rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40';
 
 /** Native modal dialog: the browser provides focus trapping, Escape and the backdrop. */
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -175,9 +179,9 @@ export function CreateGroupDialog({ onClose }: { onClose: () => void }) {
 
 type ConversationInfoDialogProps = { conversation: Conversation; members: ChatMember[]; onClose: () => void };
 
-/** Members, nicknames and group management. Buttons mirror the backend rules, which still decide. */
+/** Notices, blocking, members, nicknames and group management. Buttons mirror the backend rules, which still decide. */
 export function ConversationInfoDialog({ conversation, members, onClose }: ConversationInfoDialogProps) {
-    const { currentUserId } = useChat();
+    const { currentUserId, refreshInbox } = useChat();
     const key = conversation.conversationKey;
     const isGroup = conversation.kind === CONVERSATION_KIND.group;
     const [title, setTitle] = useState(conversation.title ?? '');
@@ -188,6 +192,15 @@ export function ConversationInfoDialog({ conversation, members, onClose }: Conve
         const isSelf = String(member.userId) === currentUserId;
         const question = isSelf ? 'Rời khỏi nhóm này?' : `Xóa ${member.displayName} khỏi nhóm?`;
         if (window.confirm(question)) void run(() => chatApi.removeGroupMember(key, member.userId));
+    }
+
+    function toggleBlock(publicId: string) {
+        const isBlocking = !conversation.isBlocked;
+        if (isBlocking && !window.confirm('Chặn người này? Hai bên sẽ không nhắn tin và gọi cho nhau được.')) return;
+        void run(async () => {
+            await chatApi.setBlocked(publicId, isBlocking);
+            await refreshInbox();
+        });
     }
 
     return (
@@ -219,52 +232,82 @@ export function ConversationInfoDialog({ conversation, members, onClose }: Conve
                     </form>
                 )}
 
-                <section>
-                    <h3 className="mb-2 text-sm font-semibold">Thành viên ({members.length}) và biệt danh</h3>
-                    <ul className="space-y-2">
-                        {members.map((member) => (
-                            <li key={member.userId} className="flex items-center gap-2">
-                                <ChatAvatar
-                                    name={member.displayName}
-                                    src={member.avatarUrl}
-                                    isOnline={member.isOnline}
-                                    className="h-9 w-9"
-                                />
-                                <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-xs text-[var(--muted)]">
-                                        {member.displayName}
-                                        {member.isOwner && ' · Trưởng nhóm'}
-                                    </span>
-                                    <input
-                                        // Remounts when someone else changes the nickname.
-                                        key={member.nickName}
-                                        defaultValue={member.nickName ?? ''}
-                                        maxLength={20}
-                                        placeholder="Đặt biệt danh"
-                                        aria-label={`Biệt danh của ${member.displayName}`}
-                                        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
-                                        onBlur={(event) => {
-                                            const nickName = event.currentTarget.value.trim();
-                                            if (nickName === (member.nickName ?? '')) return;
-                                            void run(() => chatApi.setNickName(key, member.userId, nickName));
-                                        }}
-                                        className="w-full border-b border-transparent bg-transparent text-sm outline-none focus:border-[var(--accent)]"
-                                    />
-                                </span>
-                                {isGroup && (conversation.isOwner || String(member.userId) === currentUserId) && (
-                                    <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => remove(member)}
-                                        className="cursor-pointer text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
-                                    >
-                                        {String(member.userId) === currentUserId ? 'Rời nhóm' : 'Xóa'}
-                                    </button>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
+                <section className="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        disabled={isBusy}
+                        className={secondaryClass}
+                        onClick={() =>
+                            void run(async () => {
+                                await chatApi.setMuted(key, !conversation.isMuted);
+                                await refreshInbox();
+                            })
+                        }
+                    >
+                        {conversation.isMuted ? 'Bật thông báo' : 'Tắt thông báo'}
+                    </button>
+                    {conversation.publicTargetUserID && (
+                        <button
+                            type="button"
+                            disabled={isBusy}
+                            className={secondaryClass}
+                            onClick={() => toggleBlock(conversation.publicTargetUserID!)}
+                        >
+                            {conversation.isBlocked ? 'Bỏ chặn' : 'Chặn người này'}
+                        </button>
+                    )}
                 </section>
+
+                {conversation.kind !== CONVERSATION_KIND.community && (
+                    <section>
+                        <h3 className="mb-2 text-sm font-semibold">Thành viên ({members.length}) và biệt danh</h3>
+                        <ul className="space-y-2">
+                            {members.map((member) => (
+                                <li key={member.userId} className="flex items-center gap-2">
+                                    <ChatAvatar
+                                        name={member.displayName}
+                                        src={member.avatarUrl}
+                                        isOnline={member.isOnline}
+                                        className="h-9 w-9"
+                                    />
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-xs text-[var(--muted)]">
+                                            <Link href={`/profile/${member.publicId}`} className="hover:underline">
+                                                {member.displayName}
+                                            </Link>
+                                            {member.isOwner && ' · Trưởng nhóm'}
+                                        </span>
+                                        <input
+                                            // Remounts when someone else changes the nickname.
+                                            key={member.nickName}
+                                            defaultValue={member.nickName ?? ''}
+                                            maxLength={20}
+                                            placeholder="Đặt biệt danh"
+                                            aria-label={`Biệt danh của ${member.displayName}`}
+                                            onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+                                            onBlur={(event) => {
+                                                const nickName = event.currentTarget.value.trim();
+                                                if (nickName === (member.nickName ?? '')) return;
+                                                void run(() => chatApi.setNickName(key, member.userId, nickName));
+                                            }}
+                                            className="w-full border-b border-transparent bg-transparent text-sm outline-none focus:border-[var(--accent)]"
+                                        />
+                                    </span>
+                                    {isGroup && (conversation.isOwner || String(member.userId) === currentUserId) && (
+                                        <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() => remove(member)}
+                                            className="cursor-pointer text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
+                                        >
+                                            {String(member.userId) === currentUserId ? 'Rời nhóm' : 'Xóa'}
+                                        </button>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
 
                 {isGroup && (
                     <section className="space-y-2">

@@ -65,6 +65,12 @@ function preview(message: ChatMessage) {
     return message.content || '[Hình ảnh]';
 }
 
+/** Adds a loaded page; its rows replace copies that were loaded on their own and sat out of order. */
+export function appendConversations(inbox: Conversation[], page: Conversation[]) {
+    const incoming = new Set(page.map((x) => x.conversationKey));
+    return [...inbox.filter((x) => !incoming.has(x.conversationKey)), ...page];
+}
+
 /** Moves the conversation to the top and counts the message as unread unless the user wrote it. */
 export function bumpInbox(inbox: Conversation[], message: ChatMessage, currentUserId: string | null) {
     const conversation = inbox.find((x) => x.conversationKey === message.conversationKey);
@@ -80,6 +86,15 @@ export function bumpInbox(inbox: Conversation[], message: ChatMessage, currentUs
         },
         ...inbox.filter((x) => x !== conversation),
     ];
+}
+
+/** Another tab or device of this user has read the conversation up to the given time. */
+export function applyOwnRead(inbox: Conversation[], conversationKey: string, readAtUtc: string) {
+    return inbox.map((x) =>
+        x.conversationKey === conversationKey && getDateTimestamp(x.lastMessageAtUtc) <= getDateTimestamp(readAtUtc)
+            ? { ...x, unreadCount: 0 }
+            : x,
+    );
 }
 
 /** Refreshes the preview only when the changed message is the newest one. */

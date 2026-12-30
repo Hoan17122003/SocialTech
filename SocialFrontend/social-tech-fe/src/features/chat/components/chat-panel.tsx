@@ -1,9 +1,10 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/common/utils/cn';
-import { getDateTimestamp } from '@/common/utils/format-date';
+import { formatRelativeTime, getDateTimestamp } from '@/common/utils/format-date';
 import { chatApi, getChatError } from '@/features/chat/chat-api';
 import { ChatAvatar } from '@/features/chat/components/chat-avatar';
 import { ConversationInfoDialog } from '@/features/chat/components/chat-dialogs';
@@ -47,6 +48,7 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
     const [editing, setEditing] = useState<ChatMessage | null>(null);
     const [highlightedId, setHighlightedId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [isAtBottom, setIsAtBottom] = useState(true);
     const messagesRef = useRef(messages);
 
     useEffect(() => {
@@ -68,17 +70,23 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
         return stopWatching;
     }, [key, load, watchConversation]);
 
-    // Read means shown in a visible tab; a panel in a background tab must not produce a "seen".
+    // "Seen" means the newest message was on screen while the user was looking: the list is at its end
+    // and the window has the focus. A visible window behind another one does not count.
     const hasUnread = conversation.unreadCount > 0;
+    const newestAt = messages?.findLast((x) => !x.status)?.sentAtUtc;
     useEffect(() => {
-        if (!hasUnread) return;
-        const markIfVisible = () => {
-            if (document.visibilityState === 'visible') markRead(key);
+        if (!hasUnread || !isAtBottom || !newestAt) return;
+        const markIfLooking = () => {
+            if (document.visibilityState === 'visible' && document.hasFocus()) markRead(key, newestAt);
         };
-        markIfVisible();
-        document.addEventListener('visibilitychange', markIfVisible);
-        return () => document.removeEventListener('visibilitychange', markIfVisible);
-    }, [hasUnread, key, markRead]);
+        markIfLooking();
+        window.addEventListener('focus', markIfLooking);
+        document.addEventListener('visibilitychange', markIfLooking);
+        return () => {
+            window.removeEventListener('focus', markIfLooking);
+            document.removeEventListener('visibilitychange', markIfLooking);
+        };
+    }, [hasUnread, isAtBottom, key, markRead, newestAt]);
 
     const jump = useCallback(
         async (target: { messageId: string; sentAtUtc: string }) => {
@@ -148,10 +156,15 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                 String(x.userId) !== currentUserId &&
                 getDateTimestamp(x.lastReadAtUtc) >= getDateTimestamp(lastMessage?.sentAtUtc),
         );
-        if (seenBy.length > 0) {
+        if (seenBy.length === 0) {
+            // Communities have no member list here, so nobody's reading is known.
+            footer = isCommunity ? null : '✓ Đã gửi';
+        } else {
             const names = seenBy.slice(0, 3).map((x) => x.nickName || x.displayName);
             const rest = seenBy.length > 3 ? ` và ${seenBy.length - 3} người khác` : '';
-            footer = isDirect ? 'Đã xem' : `${names.join(', ')}${rest} đã xem`;
+            footer = isDirect
+                ? '✓✓ Đã xem'
+                : `✓✓ ${names.join(', ')}${rest} đã xem`;
         }
     }
 
@@ -159,6 +172,7 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
     const buttonClass = isCompact ? 'h-7 w-7' : '';
     const iconClass = isCompact ? 'h-4 w-4' : 'h-4.5 w-4.5';
     const isTooLargeToCall = conversation.memberCount > MAX_CALL_MEMBERS;
+    const isCallDisabled = isTooLargeToCall || conversation.isBlocked || active !== null;
     const callLabel = (name: string) =>
         isTooLargeToCall ? `Chỉ gọi được trong nhóm tối đa ${MAX_CALL_MEMBERS} người` : name;
 
@@ -186,14 +200,24 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                     className="mx-1.5 h-9 w-9"
                 />
                 <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-bold">{title}</h2>
+                    <h2 className="truncate text-sm font-bold">
+                        {conversation.publicTargetUserID ? (
+                            <Link href={`/profile/${conversation.publicTargetUserID}`} className="hover:underline">
+                                {title}
+                            </Link>
+                        ) : (
+                            title
+                        )}
+                    </h2>
                     <p className="truncate text-xs text-[var(--muted)]">
                         {!chat.isConnected
                             ? 'Đang kết nối lại...'
                             : isDirect
                               ? conversation.isOnline
                                   ? 'Đang hoạt động'
-                                  : 'Ngoại tuyến'
+                                  : conversation.lastSeenAtUtc
+                                    ? `Hoạt động ${formatRelativeTime(conversation.lastSeenAtUtc).toLowerCase()}`
+                                    : 'Ngoại tuyến'
                               : `${isCommunity ? 'Cộng đồng' : 'Nhóm'} · ${conversation.memberCount} thành viên`}
                     </p>
                 </div>
@@ -202,7 +226,7 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                         <IconButton
                             icon="phone"
                             label={callLabel('Gọi thoại')}
-                            disabled={isTooLargeToCall || active !== null}
+                            disabled={isCallDisabled}
                             onClick={() => void startCall(key, title, false)}
                             className={buttonClass}
                             iconClassName={iconClass}
@@ -210,7 +234,7 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                         <IconButton
                             icon="video"
                             label={callLabel('Gọi video')}
-                            disabled={isTooLargeToCall || active !== null}
+                            disabled={isCallDisabled}
                             onClick={() => void startCall(key, title, true)}
                             className={buttonClass}
                             iconClassName={iconClass}
@@ -222,17 +246,15 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                     label="Tìm tin nhắn (Ctrl+F)"
                     onClick={() => setIsSearchOpen(!isSearchOpen)}
                     className={buttonClass}
-                            iconClassName={iconClass}
+                    iconClassName={iconClass}
                 />
-                {!isCommunity && (
-                    <IconButton
-                        icon="info"
-                        label="Thông tin"
-                        onClick={() => setIsInfoOpen(true)}
-                        className={buttonClass}
-                            iconClassName={iconClass}
-                    />
-                )}
+                <IconButton
+                    icon="info"
+                    label="Thông tin"
+                    onClick={() => setIsInfoOpen(true)}
+                    className={buttonClass}
+                    iconClassName={iconClass}
+                />
                 {trailing}
             </header>
 
@@ -274,6 +296,7 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                     hasOlder={chat.hasOlder[key] ?? false}
                     footer={footer}
                     actions={actions}
+                    onAtBottomChange={setIsAtBottom}
                     onLoadOlder={() => loadOlder(key).catch((reason) => setError(getChatError(reason)))}
                 />
             ) : (
@@ -282,7 +305,12 @@ export function ChatPanel({ conversation, leading, trailing, isCompact }: ChatPa
                 </div>
             )}
 
-            {messages && (
+            {conversation.isBlocked && (
+                <p className="border-t border-[var(--line)] px-4 py-4 text-center text-sm text-[var(--muted)]">
+                    Bạn đã chặn người này. Bỏ chặn trong phần Thông tin để nhắn tin và gọi.
+                </p>
+            )}
+            {messages && !conversation.isBlocked && (
                 <MessageComposer
                     key={editing?.messageId ?? 'new'}
                     draftKey={`${currentUserId}:${key}`}

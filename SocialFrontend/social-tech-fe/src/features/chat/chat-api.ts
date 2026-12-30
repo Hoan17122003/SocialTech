@@ -26,7 +26,19 @@ function toRef({ messageId, sentAtUtc }: ChatMessageRef): ChatMessageRef {
 }
 
 export const chatApi = {
-    getInbox: () => data(httpClient.get<ApiResponse<Conversation[]>>('/api/Chat/inbox?Page=1&Limit=100', quiet)),
+    getInbox: (page: number, limit: number) =>
+        data(httpClient.get<ApiResponse<Conversation[]>>(`/api/Chat/inbox?Page=${page}&Limit=${limit}`, quiet)),
+
+    getConversation: (conversationKey: string) =>
+        data(httpClient.get<ApiResponse<Conversation>>(`/api/Chat/conversations/${conversationKey}`, quiet)),
+
+    setMuted: (conversationKey: string, isMuted: boolean) =>
+        httpClient.put(`/api/Chat/conversations/${conversationKey}/mute`, { isMuted }, quiet),
+
+    setBlocked: (targetPublicId: string, isBlocked: boolean) =>
+        isBlocked
+            ? httpClient.put(`/api/Chat/blocks/${targetPublicId}`, {}, quiet)
+            : httpClient.delete(`/api/Chat/blocks/${targetPublicId}`, quiet),
 
     getMessages(conversationKey: string, take: number, beforeUtc?: string) {
         const params = new URLSearchParams({ conversationKey, take: String(take) });

@@ -25,6 +25,7 @@ type MessageListProps = {
     footer: string | null;
     actions: MessageActions;
     onLoadOlder: () => Promise<unknown>;
+    onAtBottomChange: (isAtBottom: boolean) => void;
 };
 
 /** Scrollable history: follows new messages at the bottom and keeps its place when older ones load. */
@@ -38,6 +39,7 @@ export function MessageList({
     footer,
     actions,
     onLoadOlder,
+    onAtBottomChange,
 }: MessageListProps) {
     const listRef = useRef<HTMLDivElement>(null);
     const positionRef = useRef({ firstId: '', lastId: '', height: 0, isAtBottom: true });
@@ -74,6 +76,7 @@ export function MessageList({
         const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_EDGE_PX;
         positionRef.current.isAtBottom = atBottom;
         setIsAtBottom(atBottom);
+        onAtBottomChange(atBottom);
 
         if (list.scrollTop > NEAR_EDGE_PX || !hasOlder || isLoadingRef.current) return;
         isLoadingRef.current = true;

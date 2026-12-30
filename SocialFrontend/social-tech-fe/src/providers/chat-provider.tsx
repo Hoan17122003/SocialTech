@@ -5,12 +5,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { HubConnection } from '@microsoft/signalr';
 import { usePathname, useRouter } from 'next/navigation';
 import { APP_ROUTES } from '@/common/constants/app-routes';
+import { ApiError } from '@/common/types/api';
 import { getDateTimestamp } from '@/common/utils/format-date';
 import { getUserIdFromToken } from '@/common/utils/get-user-id-from-token';
 import { chatApi, getChatError } from '@/features/chat/chat-api';
 import {
     addMessage,
+    appendConversations,
     applyChange,
+    applyOwnRead,
     applyReaction,
     bumpInbox,
     prependOlder,
@@ -24,6 +27,7 @@ import { createChatHubConnection } from '@/shared/api/realtime-client';
 import { tokenStorage } from '@/shared/api/token-storage';
 
 const PAGE_SIZE = 50;
+const INBOX_PAGE_SIZE = 50;
 const MAX_OPEN_BOXES = 3;
 const TYPING_VISIBLE_MS = 4000;
 const TYPING_INTERVAL_MS = 3000;
@@ -41,6 +45,7 @@ type ChatState = {
     userId: string | null;
     inbox: Conversation[];
     isInboxLoaded: boolean;
+    hasMoreInbox: boolean;
     messages: Record<string, ChatMessage[]>;
     hasOlder: Record<string, boolean>;
     members: Record<string, ChatMember[]>;
@@ -52,6 +57,7 @@ const emptyState: ChatState = {
     userId: null,
     inbox: [],
     isInboxLoaded: false,
+    hasMoreInbox: false,
     messages: {},
     hasOlder: {},
     members: {},
@@ -65,6 +71,8 @@ type ChatContextType = Omit<ChatState, 'userId'> & {
     isConnected: boolean;
     invoke: <T>(method: string, ...args: unknown[]) => Promise<T>;
     refreshInbox: () => Promise<void>;
+    loadMoreInbox: () => Promise<void>;
+    ensureConversation: (conversationKey: string) => Promise<void>;
     openChat: (conversationKey: string) => void;
     openDirect: (publicId: string) => Promise<void>;
     closeChat: (conversationKey: string) => void;
@@ -74,7 +82,7 @@ type ChatContextType = Omit<ChatState, 'userId'> & {
     sendMessage: (conversationKey: string, draft: MessageDraft) => void;
     retryMessage: (clientMessageId: string) => void;
     discardMessage: (message: ChatMessage) => void;
-    markRead: (conversationKey: string) => void;
+    markRead: (conversationKey: string, readUpToUtc: string) => void;
     notifyTyping: (conversationKey: string) => void;
 };
 
@@ -101,6 +109,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const pendingRef = useRef(new Map<string, PendingMessage>());
     const watchedRef = useRef(new Map<string, number>());
     const inboxRequestRef = useRef(0);
+    const inboxPagesRef = useRef(1);
     const lastTypingRef = useRef(0);
 
     // Another account on the same tab must not see the previous account's messages.
@@ -110,22 +119,78 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         stateRef.current = state;
     }, [state]);
 
+    /** Reloads every page the user has scrolled through, so the list does not jump back to its start. */
     const refreshInbox = useCallback(async () => {
         const request = ++inboxRequestRef.current;
         try {
-            const inbox = await chatApi.getInbox();
+            const pages = await Promise.all(
+                Array.from({ length: inboxPagesRef.current }, (_, index) =>
+                    chatApi.getInbox(index + 1, INBOX_PAGE_SIZE),
+                ),
+            );
+            let inbox = pages.reduce(appendConversations, []);
+
+            // An open conversation may be older than the loaded pages; without its row it would close.
+            const loaded = new Set(inbox.map((x) => x.conversationKey));
+            const open = new Set([...watchedRef.current.keys(), ...stateRef.current.openBoxes]);
+            const others = await Promise.all(
+                [...open]
+                    .filter((key) => !loaded.has(key))
+                    .map((key) =>
+                        chatApi.getConversation(key).catch((error) => {
+                            // "Not found" means the user was removed; any other failure keeps the known row.
+                            if (error instanceof ApiError && error.status === 404) return undefined;
+                            return stateRef.current.inbox.find((x) => x.conversationKey === key);
+                        }),
+                    ),
+            );
+            inbox = appendConversations(
+                inbox,
+                others.filter((x) => x !== undefined),
+            );
+
             // A slower, older response must not overwrite a newer one.
             if (request !== inboxRequestRef.current) return;
-            setState((current) => ({
-                ...current,
-                inbox,
-                isInboxLoaded: true,
-                openBoxes: current.openBoxes.filter((key) => inbox.some((x) => x.conversationKey === key)),
-            }));
+            setState((current) => {
+                // Boxes opened while this request was running were not part of it, so they keep their row.
+                const isNew = (key: string) => current.openBoxes.includes(key) && !open.has(key) && !loaded.has(key);
+                const rows = [...inbox, ...current.inbox.filter((x) => isNew(x.conversationKey))];
+                return {
+                    ...current,
+                    inbox: rows,
+                    isInboxLoaded: true,
+                    hasMoreInbox: pages.at(-1)?.length === INBOX_PAGE_SIZE,
+                    openBoxes: current.openBoxes.filter((key) => rows.some((x) => x.conversationKey === key)),
+                };
+            });
         } catch (error) {
             console.warn('Chat inbox could not be loaded.', error);
             setState((current) => ({ ...current, isInboxLoaded: true }));
         }
+    }, []);
+
+    const loadMoreInbox = useCallback(async () => {
+        const request = inboxRequestRef.current;
+        const page = await chatApi.getInbox(inboxPagesRef.current + 1, INBOX_PAGE_SIZE);
+        // A refresh or another account replaced the list meanwhile; the next scroll loads this page again.
+        if (request !== inboxRequestRef.current) return;
+        inboxPagesRef.current += 1;
+        setState((current) => ({
+            ...current,
+            inbox: appendConversations(current.inbox, page),
+            hasMoreInbox: page.length === INBOX_PAGE_SIZE,
+        }));
+    }, []);
+
+    /** Loads the row of a conversation that lies beyond the loaded pages. Rejects when the user is not in it. */
+    const ensureConversation = useCallback(async (key: string) => {
+        if (stateRef.current.inbox.some((x) => x.conversationKey === key)) return;
+        const conversation = await chatApi.getConversation(key);
+        setState((current) =>
+            current.inbox.some((x) => x.conversationKey === key)
+                ? current
+                : { ...current, inbox: [...current.inbox, conversation] },
+        );
     }, []);
 
     const loadConversation = useCallback(async (key: string) => {
@@ -248,9 +313,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 const members = current.members[event.conversationKey]?.map((x) =>
                     x.userId === event.userId ? { ...x, lastReadAtUtc: event.readAtUtc } : x,
                 );
-                return members
-                    ? { ...current, members: { ...current.members, [event.conversationKey]: members } }
-                    : current;
+                const isMe = String(event.userId) === currentUserId;
+                return {
+                    ...current,
+                    members: members ? { ...current.members, [event.conversationKey]: members } : current.members,
+                    inbox: isMe ? applyOwnRead(current.inbox, event.conversationKey, event.readAtUtc) : current.inbox,
+                };
             }),
         );
         hub.on('chat.typing', (event: { conversationKey: string; userId: number; displayName: string }) => {
@@ -275,17 +343,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 TYPING_VISIBLE_MS,
             );
         });
-        hub.on('chat.presence.changed', ({ publicId, isOnline }: { publicId: string; isOnline: boolean }) =>
-            setState((current) => ({
-                ...current,
-                inbox: current.inbox.map((x) => (x.publicTargetUserID === publicId ? { ...x, isOnline } : x)),
-                members: Object.fromEntries(
-                    Object.entries(current.members).map(([key, members]) => [
-                        key,
-                        members.map((x) => (x.publicId === publicId ? { ...x, isOnline } : x)),
-                    ]),
-                ),
-            })),
+        hub.on(
+            'chat.presence.changed',
+            ({ publicId, ...presence }: { publicId: string; isOnline: boolean; lastSeenAtUtc: string | null }) =>
+                setState((current) => ({
+                    ...current,
+                    inbox: current.inbox.map((x) => (x.publicTargetUserID === publicId ? { ...x, ...presence } : x)),
+                    members: Object.fromEntries(
+                        Object.entries(current.members).map(([key, members]) => [
+                            key,
+                            members.map((x) => (x.publicId === publicId ? { ...x, ...presence } : x)),
+                        ]),
+                    ),
+                })),
         );
 
         const start = async () => {
@@ -324,6 +394,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             setConnection(null);
             setIsConnected(false);
             pending.clear();
+            inboxPagesRef.current = 1;
+            inboxRequestRef.current += 1;
             void hub.stop();
         };
     }, [accessToken, currentUserId, isHydrated, refreshInbox, resync, settlePending]);
@@ -445,13 +517,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     );
 
     const markRead = useCallback(
-        (key: string) => {
+        (key: string, readUpToUtc: string) => {
             setState((current) => ({
                 ...current,
                 inbox: current.inbox.map((x) => (x.conversationKey === key ? { ...x, unreadCount: 0 } : x)),
             }));
             // On failure the next inbox refresh restores the server's count.
-            invoke('MarkRead', key).catch(() => undefined);
+            invoke('MarkRead', key, readUpToUtc).catch(() => undefined);
         },
         [invoke],
     );
@@ -483,10 +555,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const openDirect = useCallback(
         async (publicId: string) => {
             const key = await chatApi.openDirect(publicId);
-            await refreshInbox();
+            await ensureConversation(key);
             openChat(key);
         },
-        [openChat, refreshInbox],
+        [ensureConversation, openChat],
     );
 
     const closeChat = useCallback(
@@ -503,6 +575,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             isConnected,
             invoke,
             refreshInbox,
+            loadMoreInbox,
+            ensureConversation,
             openChat,
             openDirect,
             closeChat,
@@ -522,6 +596,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             isConnected,
             invoke,
             refreshInbox,
+            loadMoreInbox,
+            ensureConversation,
             openChat,
             openDirect,
             closeChat,

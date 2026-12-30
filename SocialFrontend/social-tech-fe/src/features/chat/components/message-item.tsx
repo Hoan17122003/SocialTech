@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import Link from 'next/link';
 import { memo } from 'react';
 import { cn } from '@/common/utils/cn';
 import { formatChatMessageTime, formatDateTime } from '@/common/utils/format-date';
@@ -83,7 +84,12 @@ export const MessageItem = memo(function MessageItem({
             {!isMine && (
                 <span className="w-8 shrink-0">
                     {isFirstOfGroup && (
-                        <ChatAvatar name={senderName} src={message.senderAvatarUrl} className="h-8 w-8 text-xs" />
+                        <Link
+                            href={`/profile/${message.senderPublicId}`}
+                            aria-label={`Trang cá nhân của ${senderName}`}
+                        >
+                            <ChatAvatar name={senderName} src={message.senderAvatarUrl} className="h-8 w-8 text-xs" />
+                        </Link>
                     )}
                 </span>
             )}

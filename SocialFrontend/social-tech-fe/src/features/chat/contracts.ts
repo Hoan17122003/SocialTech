@@ -22,7 +22,11 @@ export type Conversation = {
     memberCount: number;
     isOwner: boolean;
     isOnline: boolean;
+    lastSeenAtUtc: string | null;
     unreadCount: number;
+    isMuted: boolean;
+    // Blocked by the current user; the server does not report the opposite case.
+    isBlocked: boolean;
     avatarUrl: string | null;
 };
 
@@ -60,6 +64,7 @@ export type ChatMember = {
     avatarUrl: string | null;
     isOwner: boolean;
     isOnline: boolean;
+    lastSeenAtUtc: string | null;
     lastReadAtUtc: string | null;
 };
 

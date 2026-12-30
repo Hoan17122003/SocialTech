@@ -61,7 +61,7 @@ export function AppHeader() {
     const router = useRouter();
     const { isHydrated, logout } = useAuth();
     const { theme, toggleTheme } = useTheme();
-    const unreadChats = useChat().inbox.filter((x) => x.unreadCount > 0).length;
+    const unreadChats = useChat().inbox.filter((x) => x.unreadCount > 0 && !x.isMuted).length;
     const [isInboxOpen, setIsInboxOpen] = useState(false);
 
     async function handleLogout() {
