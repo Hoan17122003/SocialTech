@@ -1,9 +1,8 @@
 version: "3.8"
 
 services:
-  # Docker Desktop (Windows/Mac) chạy mọi container trong 1 VM Linux dùng chung.
-  # vm.max_map_count là kernel param của VM đó, không set được từ Windows,
-  # nên phải set qua 1 container privileged mỗi lần "docker compose up".
+  # vm.max_map_count là kernel param của máy chạy Docker: Ubuntu host, hoặc VM Linux của Docker Desktop.
+  # Container privileged này set lại mỗi lần "docker compose up", vì giá trị mất sau khi khởi động lại máy.
   # Service này chạy, set xong rồi thoát; es01/02/03 và Cassandra chờ nó
   # chạy xong (condition: service_completed_successfully) trước khi khởi động.
   sysctl-init:
@@ -154,6 +153,9 @@ services:
       - CASSANDRA_CLUSTER_NAME=ChatVNCluster
       - MAX_HEAP_SIZE=512M
       - HEAP_NEWSIZE=100M
+    # Lịch sử chat nằm ở đây; không có volume thì xóa container là mất toàn bộ tin nhắn.
+    volumes:
+      - cassandra-data:/var/lib/cassandra
     networks:
       - cassandra-net
       - SocialNetwork
@@ -265,8 +267,70 @@ services:
     networks:
       - SocialNetwork
 
+  # Media server cho gọi thoại/video. Thiếu LIVEKIT_* trong .env.prod thì chỉ chức năng gọi không chạy.
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    container_name: livekit
+    restart: on-failure
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-}: ${LIVEKIT_API_SECRET:-}"
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          # Một cổng UDP cho mọi cuộc gọi, để firewall chỉ phải mở một cổng.
+          udp_port: 7882
+          use_external_ip: false
+          # IP mà trình duyệt gửi hình/tiếng tới. 127.0.0.1 chỉ dùng được trên chính máy này.
+          node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+    networks:
+      - SocialNetwork
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  # Hai service dưới chỉ chạy với "--profile app" (run.sh trên Ubuntu); run.bat vẫn chạy app ngoài Docker.
+  backend:
+    profiles: ["app"]
+    build: .
+    container_name: socialtech-backend
+    restart: on-failure
+    # Dùng thẳng mạng của Ubuntu nên "localhost" trong appsettings.json và link ảnh MinIO vẫn đúng.
+    # shortcut: container không bị cô lập mạng; tách ra khi đưa backend sang máy khác với database.
+    network_mode: host
+    environment:
+      Cors__Origins__0: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    volumes:
+      - ./.env.prod:/app/.env.prod:ro
+      - backend-wwwroot:/app/wwwroot
+    depends_on:
+      - mysqlhost
+      - redis
+      - kafka
+      - minio
+      - ChatNodeVNArea
+      - es01
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: ../../SocialFrontend/social-tech-fe
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:5019}
+    container_name: socialtech-frontend
+    restart: on-failure
+    ports:
+      - "3000:3000"
+
 volumes:
   mysql-data:
+  cassandra-data:
+  backend-wwwroot:
   es01-data:
   es02-data:
   es03-data:

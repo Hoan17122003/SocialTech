@@ -1,14 +1,18 @@
-# FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build-env
-# WORKDIR /App
-# # Copy project files and restore dependencies
-# COPY . ./
-# RUN dotnet restore
-# # Build and publish the app in Release mode
-# RUN dotnet publish -c Release -o out
-# # Use a lightweight runtime image for running the app
-# FROM mcr.microsoft.com/dotnet/runtime:6.0
-# WORKDIR /App
-# # Copy the published output from the build stage
-# COPY --from=build-env /App/out
-# # Set the entry point for the container
-# ENTRYPOINT ["dotnet", "YourAppName.dll"]
+# Ubuntu 24.04 (noble) variants of the official .NET 8 images.
+FROM mcr.microsoft.com/dotnet/sdk:8.0-noble AS build
+WORKDIR /src
+# Restored in its own layer, so changing code does not download every package again.
+COPY SocialBackEnd.csproj ./
+RUN dotnet restore SocialBackEnd.csproj
+COPY . .
+RUN dotnet publish SocialBackEnd.csproj -c Release -o /app --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble
+WORKDIR /app
+COPY --from=build /app .
+# The app refuses to start without wwwroot, and Git ignores that folder.
+RUN mkdir -p wwwroot && chown app wwwroot
+USER app
+ENV ASPNETCORE_URLS=http://+:5019
+EXPOSE 5019
+ENTRYPOINT ["dotnet", "SocialBackEnd.dll"]
