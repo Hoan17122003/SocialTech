@@ -29,19 +29,22 @@ public interface IChatConversationRepository : IRepository<ChatConversation>
         int secondUserId,
         CancellationToken cancellationToken = default);
 
-    Task<ChatConversation?> GetCommunityConversationAsync(
-        int communityId,
-        CancellationToken cancellationToken = default);
+    /// <summary>Creates the chat of every community the user joined that does not have one yet.</summary>
+    Task EnsureCommunityConversationsAsync(int userId, CancellationToken cancellationToken = default);
 
     Task<List<ConvertstationResultModel>> GetInboxAsync(
         int userId,
         Paganation paganation,
         CancellationToken cancellationToken = default);
 
-    Task<bool> CanAccessAsync(
-        Guid ConversationKey,
-        int userId,
-        CancellationToken cancellationToken = default);
+    /// <summary>Stores how far the user has read; community chats keep it on the membership.</summary>
+    Task MarkReadAsync(ChatConversation conversation, int userId, DateTime readAtUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns everyone the user has a 1-1 conversation with.</summary>
+    Task<List<int>> GetDirectPartnerIdsAsync(int userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Updates the inbox preview only when the changed message is still the latest one.</summary>
+    Task ReplaceLastPreviewAsync(Guid conversationKey, DateTime sentAtUtc, string preview, CancellationToken cancellationToken = default);
 
     Task<bool> UpdateLastMessageIfNewerAsync(
         Guid conversationKey,

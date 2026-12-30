@@ -1,18 +1,10 @@
-
 using System.ComponentModel.DataAnnotations;
-using Microsoft.AspNetCore.Mvc;
 
 public record RequestSetNickName(
-    [param: FromBody]
-    [param: Required]                 // bắt buộc có giá trị
-    [param: StringLength(50)]         // giới hạn độ dài
     Guid ConversationKey,
 
-    [param: FromBody]
-    // [param: Required]
-    [param: MaxLength(20)]            // tối đa 20 ký tự
+    [MaxLength(20)]
     string? NickName,
 
-    [param: FromBody]
     int? UserIdTarget
 );

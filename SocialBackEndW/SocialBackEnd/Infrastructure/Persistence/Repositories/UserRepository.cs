@@ -208,6 +208,13 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    /// <summary>Loads users by public id with one query; unknown ids are skipped.</summary>
+    public Task<List<User>> GetByPublicIdsAsync(IReadOnlyCollection<Guid> publicIds, CancellationToken cancellationToken = default)
+        => DbContext.Users
+            .AsNoTracking()
+            .Where(x => publicIds.Contains(x.PublicId))
+            .ToListAsync(cancellationToken);
+
     public Task<List<User>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken cancellationToken = default)
     {
         var idList = ids.Distinct().ToList();

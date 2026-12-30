@@ -41,7 +41,7 @@ public static class ElasticSearchExtension
 
         var client = new ElasticClient(connectionSettings);
         services.AddSingleton<IElasticClient>(client);
-        services.AddScoped<IChatSearchIndex, ElasticsearchChatSearchIndex>();
+        services.AddSingleton<IChatSearchIndex, ElasticsearchChatSearchIndex>();
     }
 
 

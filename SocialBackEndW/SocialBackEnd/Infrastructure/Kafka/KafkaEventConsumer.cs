@@ -6,14 +6,11 @@ using Microsoft.Extensions.Options;
 using SocialBackend.Common.Events;
 using SocialBackEnd.Application.Notifications;
 using SocialBackEnd.Application.Ports.Inbound.notification;
-using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
-using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Common.Constants;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Domain.Entities;
-using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Infrastructure.chat;
 
 namespace SocialBackEnd.Infrastructure.Kafka;
@@ -360,117 +357,13 @@ public sealed class KafkaEventConsumer : BackgroundService
             case nameof(ChatMessageSentIntegrationEvent):
                 {
                     var payload = DeserializePayload<ChatMessageSentIntegrationEvent>(envelope);
-                    await HandleChatMessageSentAsync(scope.ServiceProvider, payload, cancellationToken);
+                    await scope.ServiceProvider
+                        .GetRequiredService<ChatSideEffectProcessor>()
+                        .ProcessAsync(payload, cancellationToken);
                     break;
                 }
             default:
                 _logger.LogWarning("Unsupported Kafka event type: {EventType}", envelope.EventType);
-                break;
-        }
-    }
-
-    private async Task HandleChatMessageSentAsync(
-        IServiceProvider serviceProvider,
-        ChatMessageSentIntegrationEvent payload,
-        CancellationToken cancellationToken)
-    {
-        var searchIndex = serviceProvider.GetRequiredService<IChatSearchIndex>();
-        var conversationRepository = serviceProvider.GetRequiredService<IChatConversationRepository>();
-        var summaryBuilder = serviceProvider.GetRequiredService<IChatConversationSummaryBuilder>();
-        var hubContext = serviceProvider.GetRequiredService<IHubContext<ChatHub>>();
-
-        var message = ChatMessage.Rehydrate(
-            payload.MessageId,
-            payload.ConversationKey,
-            payload.SenderUserId,
-            payload.Content,
-            payload.ClientMessageId,
-            payload.ReplyToMessageId,
-            ChatMessageState.Sent,
-            payload.SentAtUtc);
-
-        try
-        {
-            await searchIndex.IndexAsync(message, payload.SenderName, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Skipping Kafka chat indexing for conversation {ConversationKey} and message {MessageId}.",
-                payload.ConversationKey,
-                payload.MessageId);
-        }
-
-        // Conditional update: only update SQL metadata if this message is newer than or equal to the current LastMessageAtUtc.
-        var updated = await conversationRepository.UpdateLastMessageIfNewerAsync(
-            payload.ConversationKey,
-            payload.Content,
-            payload.SenderUserId,
-            payload.SentAtUtc.UtcDateTime,
-            cancellationToken);
-
-        if (!updated)
-        {
-            _logger.LogInformation(
-                "Skipped stale LastMessage update for conversation {ConversationKey} and message {MessageId}.",
-                payload.ConversationKey,
-                payload.MessageId);
-            return;
-        }
-
-        var conversation = await conversationRepository.GetByConversationKeyAsync(
-            payload.ConversationKey,
-            cancellationToken);
-
-        if (conversation is null)
-        {
-            _logger.LogWarning(
-                "Conversation {ConversationKey} not found in SQL when broadcasting chat.conversation.updated.",
-                payload.ConversationKey);
-            return;
-        }
-
-        switch (conversation.Kind)
-        {
-            case ChatConversationKind.Direct:
-                var senderSummary = await summaryBuilder.BuildAsync(conversation, payload.SenderUserId, cancellationToken);
-                await hubContext.Clients
-                    .Group(ChatHub.BuildUserGroupName(payload.SenderUserId.ToString()))
-                    .SendAsync("chat.conversation.updated", senderSummary, cancellationToken);
-
-                var targetUserId = payload.DirectTargetUserId
-                    ?? (conversation.DirectUserLowId == payload.SenderUserId
-                        ? conversation.DirectUserHighId
-                        : conversation.DirectUserLowId);
-
-                if (targetUserId.HasValue)
-                {
-                    var targetSummary = await summaryBuilder.BuildAsync(conversation, targetUserId.Value, cancellationToken);
-                    await hubContext.Clients
-                        .Group(ChatHub.BuildUserGroupName(targetUserId.Value.ToString()))
-                        .SendAsync("chat.conversation.updated", targetSummary, cancellationToken);
-                }
-                break;
-
-            case ChatConversationKind.Group:
-                foreach (var participantId in conversation.Participants
-                             .Where(x => x.LeftAtUtc == null)
-                             .Select(x => x.UserId)
-                             .Distinct())
-                {
-                    var groupSummary = await summaryBuilder.BuildAsync(conversation, participantId, cancellationToken);
-                    await hubContext.Clients
-                        .Group(ChatHub.BuildUserGroupName(participantId.ToString()))
-                        .SendAsync("chat.conversation.updated", groupSummary, cancellationToken);
-                }
-                break;
-
-            case ChatConversationKind.Community:
-                var communitySummary = await summaryBuilder.BuildAsync(conversation, payload.SenderUserId, cancellationToken);
-                await hubContext.Clients
-                    .Group(ChatHub.BuildConversationGroupName(conversation.ConversationKey))
-                    .SendAsync("chat.conversation.updated", communitySummary, cancellationToken);
                 break;
         }
     }

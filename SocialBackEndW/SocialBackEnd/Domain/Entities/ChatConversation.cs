@@ -91,6 +91,7 @@ public sealed class ChatConversation : EntityBase
         return conversation;
     }
 
+    /// <summary>Sets a custom title; direct conversations have none.</summary>
     public void Rename(string title)
     {
         if (Kind == ChatConversationKind.Direct)
@@ -100,15 +101,38 @@ public sealed class ChatConversation : EntityBase
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
-    public void TouchLastMessage(string preview, int senderUserId, DateTime utcNow)
+    /// <summary>Adds users to a group and re-activates members who left earlier.</summary>
+    public void AddMembers(IEnumerable<int> userIds, DateTime utcNow)
     {
-        LastMessagePreview = string.IsNullOrWhiteSpace(preview)
-            ? string.Empty
-            : preview.Trim();
-        LastMessageSenderUserId = senderUserId;
-        LastMessageAtUtc = DateTime.SpecifyKind(utcNow, DateTimeKind.Utc);
-        UpdatedAtUtc = LastMessageAtUtc;
+        foreach (var userId in userIds.Distinct())
+        {
+            var existing = Participants.FirstOrDefault(x => x.UserId == userId);
+            if (existing is null)
+            {
+                Participants.Add(new ChatConversationParticipant { UserId = userId, JoinedAtUtc = utcNow });
+            }
+            else if (existing.LeftAtUtc is not null)
+            {
+                existing.LeftAtUtc = null;
+                existing.JoinedAtUtc = utcNow;
+                existing.LastReadAtUtc = null;
+            }
+        }
     }
 
-    // public static string BuildKey(Guid publicId) => publicId.ToString("N");
+    /// <summary>Marks a member as left; when the owner leaves, the earliest member becomes the owner.</summary>
+    public void RemoveMember(int userId, DateTime utcNow)
+    {
+        var member = Participants.First(x => x.UserId == userId && x.LeftAtUtc == null);
+        member.LeftAtUtc = utcNow;
+
+        if (CreatedByUserId != userId) return;
+
+        var nextOwner = Participants
+            .Where(x => x.LeftAtUtc == null)
+            .OrderBy(x => x.JoinedAtUtc)
+            .ThenBy(x => x.Id)
+            .FirstOrDefault();
+        if (nextOwner is not null) CreatedByUserId = nextOwner.UserId;
+    }
 }

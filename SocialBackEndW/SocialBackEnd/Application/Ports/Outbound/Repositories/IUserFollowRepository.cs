@@ -10,5 +10,7 @@ public interface IUserFollowRepository : IRepository<UserFollow>
     Task<bool> IsFollowingAsync(int followerId, int followingId, CancellationToken cancellationToken = default);
     Task<List<User>> GetFollowersAsync(int userId, CancellationToken cancellationToken = default);
     Task<List<User>> GetFollowingsAsync(int userId, CancellationToken cancellationToken = default);
+    /// <summary>Returns the candidates who follow the user and are followed back.</summary>
+    Task<List<int>> GetMutualFollowIdsAsync(int userId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken = default);
     Task<List<User>> SearchTwoWayFollowersAsync(int userId, string query, CancellationToken cancellationToken = default);
 }

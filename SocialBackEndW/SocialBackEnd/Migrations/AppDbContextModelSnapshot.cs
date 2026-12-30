@@ -120,7 +120,9 @@ namespace SocialBackEnd.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CommunityId");
+                    b.HasIndex("CommunityId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ChatConversations_CommunityId");
 
                     b.HasIndex("ConversationKey")
                         .IsUnique();
@@ -756,7 +758,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 11, 8, 15, 9, 40, 574, DateTimeKind.Utc).AddTicks(8696),
+                            CreatedAtUtc = new DateTime(2026, 12, 30, 14, 51, 36, 962, DateTimeKind.Utc).AddTicks(6581),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),

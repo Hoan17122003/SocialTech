@@ -31,6 +31,7 @@ public sealed class MediaController : ControllerBase
         // Khi đó route catch-all sẽ nhận chuỗi chứa %2F, và nếu encode thêm lần nữa sẽ thành %252F.
         // Normalize về objectKey thật sự trước khi gọi Minio.
         objectKey = NormalizeObjectKey(objectKey);
+        if (IsPrivateObject(objectKey)) return NotFound();
 
         var contentType = await TryGetContentTypeAsync(objectKey, cancellationToken).ConfigureAwait(false)
             ?? "application/octet-stream";
@@ -50,6 +51,7 @@ public sealed class MediaController : ControllerBase
         }
 
         objectKey = NormalizeObjectKey(objectKey);
+        if (IsPrivateObject(objectKey)) return NotFound();
 
         var contentType = await TryGetContentTypeAsync(objectKey, cancellationToken).ConfigureAwait(false)
             ?? "application/octet-stream";
@@ -58,6 +60,10 @@ public sealed class MediaController : ControllerBase
         Response.Headers.ContentDisposition = $"inline; filename=\"{Path.GetFileName(objectKey)}\"";
         return File(stream, contentType);
     }
+
+    /// <summary>Chat images are private: they are only reachable through signed links returned by the chat API.</summary>
+    internal static bool IsPrivateObject(string objectKey)
+        => objectKey.StartsWith("chat/", StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeObjectKey(string objectKey)
     {

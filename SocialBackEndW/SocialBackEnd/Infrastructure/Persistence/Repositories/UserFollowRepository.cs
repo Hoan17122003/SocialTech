@@ -110,6 +110,16 @@ public class UserFollowRepository : RepositoryBase<UserFollow>, IUserFollowRepos
             .ToListAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<List<int>> GetMutualFollowIdsAsync(int userId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken = default)
+        => _context.UserFollows
+            .AsNoTracking()
+            .Where(f => f.FollowerId == userId
+                        && candidateIds.Contains(f.FollowingId)
+                        && _context.UserFollows.Any(back => back.FollowerId == f.FollowingId && back.FollowingId == userId))
+            .Select(f => f.FollowingId)
+            .ToListAsync(cancellationToken);
+
     public async Task<List<User>> SearchTwoWayFollowersAsync(int userId, string query, CancellationToken cancellationToken = default)
     {
         var queryable = _usersContext

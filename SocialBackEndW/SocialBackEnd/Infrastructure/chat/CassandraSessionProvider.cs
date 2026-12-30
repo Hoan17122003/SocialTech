@@ -94,6 +94,19 @@ public sealed class CassandraSessionProvider : ICassandraSessionProvider, IDispo
                     "  PRIMARY KEY ((conversation_key), sent_at_utc, message_id)" +
                     ") WITH CLUSTERING ORDER BY (sent_at_utc DESC, message_id DESC);"
                 )).ConfigureAwait(false);
+
+                await AddMissingMessageColumnsAsync(tempSession).ConfigureAwait(false);
+
+                // One row per user and message, so changing a reaction overwrites the previous one.
+                await tempSession.ExecuteAsync(new Cassandra.SimpleStatement(
+                    "CREATE TABLE IF NOT EXISTS socialtech_chat.chat_message_reactions (" +
+                    "  conversation_key uuid," +
+                    "  message_id uuid," +
+                    "  user_id int," +
+                    "  emoji text," +
+                    "  PRIMARY KEY ((conversation_key), message_id, user_id)" +
+                    ");"
+                )).ConfigureAwait(false);
             }
 
             // Bước 2: Tạo kết nối chính thức gắn liền với Keyspace cấu hình trong appsettings
@@ -103,6 +116,30 @@ public sealed class CassandraSessionProvider : ICassandraSessionProvider, IDispo
         finally
         {
             _lock.Release();
+        }
+    }
+
+    /// <summary>Adds columns introduced after the first release; existing rows keep null in them.</summary>
+    private static async Task AddMissingMessageColumnsAsync(CassandraSession session)
+    {
+        // CQL supports "ADD IF NOT EXISTS" only from 5.0, so the current columns are read first.
+        var rows = await session.ExecuteAsync(new Cassandra.SimpleStatement(
+            "SELECT column_name FROM system_schema.columns " +
+            "WHERE keyspace_name = 'socialtech_chat' AND table_name = 'chat_messages_by_conversation'"
+        )).ConfigureAwait(false);
+        var existing = rows.Select(row => row.GetValue<string>("column_name")).ToHashSet();
+
+        foreach (var (name, type) in new[]
+                 {
+                     ("kind", "text"),
+                     ("reply_to_sent_at_utc", "timestamp"),
+                     ("attachment_keys", "list<text>")
+                 })
+        {
+            if (existing.Contains(name)) continue;
+            await session.ExecuteAsync(new Cassandra.SimpleStatement(
+                $"ALTER TABLE socialtech_chat.chat_messages_by_conversation ADD {name} {type}"
+            )).ConfigureAwait(false);
         }
     }
 
