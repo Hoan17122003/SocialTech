@@ -281,7 +281,7 @@ sequenceDiagram
 ### Các luật
 
 - Không ai nhận trong **45 giây** thì thành cuộc gọi nhỡ.
-- Tải lại hoặc đóng trang thì rời cuộc gọi ngay. Mất mạng thì chờ **30 giây** kể từ lúc bị coi là offline rồi mới bị đưa ra.
+- Tải lại hoặc đóng trang thì rời cuộc gọi ngay. Tab sập hoặc mất mạng thì LiveKit báo qua webhook, chờ thêm **10 giây** rồi mới bị đưa ra. Webhook không tới thì dựa vào trạng thái online, chờ 30 giây.
 - Mỗi người chỉ ở một cuộc gọi. Người đang bận sẽ không đổ chuông.
 - Cuộc gọi nhóm vẫn tiếp tục khi có người rời. Thành viên vào muộn bằng cách bấm nút gọi.
 - Token chỉ mở **một phòng**, sống 5 phút (chỉ cần lúc kết nối lần đầu).
@@ -344,6 +344,7 @@ Những chỗ dễ sai:
 | "Đã xem" khi người nhận chưa nhìn thấy tin | Chỉ xét tab đang hiển thị, và đánh dấu tới giờ hiện tại | Xét cả cửa sổ và vị trí cuộn, đánh dấu tới giờ của tin đang hiện |
 | Trả lời được vào tin đã xóa | Không kiểm tra | `SendMessageAsync` từ chối |
 | Tải lại trang khi đang gọi làm cuộc gọi treo mãi | Không báo server; trang mới vẫn online nên không bị dọn | Rời cuộc gọi bằng request HTTP `keepalive` khi trang đóng |
+| Tab đang gọi bị sập trong khi còn tab khác mở thì cuộc gọi treo mãi | Suy ra việc rời cuộc gọi từ trạng thái online | Nhận webhook của LiveKit, nơi biết chắc ai trong phòng |
 | Gọi lần đầu trên `localhost` không kết nối được | Xin quyền micro sau khi kết nối, trong khi trình duyệt giấu địa chỉ nội bộ tới lúc có quyền | Xin quyền trước |
 | Kết nối lần đầu lỗi thì chat chết tới khi tải lại | `withAutomaticReconnect` không áp dụng cho lần `start()` đầu | FE tự thử lại mỗi 5 giây |
 
@@ -425,6 +426,7 @@ Mỗi thông báo giờ lưu loại (`Type`), bài viết (`PostId`) và bình l
 | `FRONTEND_ORIGIN` | `https://social.example.com` | CORS |
 | `PUBLIC_API_BASE_URL` | `https://api.example.com` | Địa chỉ API, đóng vào FE lúc build |
 | `LIVEKIT_URL` | `wss://call.example.com` | Trình duyệt kết nối LiveKit |
+| `LIVEKIT_WEBHOOK_URL` | `http://10.0.0.5:5019/api/calls/livekit-webhook` | LiveKit báo ai rời cuộc gọi; chỉ cần khi backend không ở cùng máy với Docker |
 | `LIVEKIT_NODE_IP` | IP của server | Nơi trình duyệt gửi hình và tiếng |
 | `Minio_ENDPOINT` | `https://files.example.com` | Link ảnh phải mở được từ trình duyệt |
 
@@ -453,14 +455,14 @@ Cần HTTPS (Caddy hoặc Nginx đứng trước) để dùng được micro và
 cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 ```
 
-64 test chạy service và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Năm test cần Redis thật và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
+75 test chạy service và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Năm test cần Redis thật và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
 
 | Phần | Đã kiểm tra bằng | Chưa kiểm tra |
 |---|---|---|
-| Nghiệp vụ backend | 64 test tự động | |
+| Nghiệp vụ backend | 75 test tự động | |
 | Online, đã xem trên hai server | Hai tiến trình backend, Redis 7.0.11 thật, có tắt đột ngột một server | Redis Cluster, nhiều nghìn kết nối |
 | Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc; 15 lần rời trang khi đang gọi | Firefox, Safari |
-| Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người | 20 người, mạng khác nhau, TURN |
+| Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người, webhook khi tab sập và khi đổi tab | 20 người, mạng khác nhau, TURN |
 | Tìm kiếm | Elasticsearch 7.17.5 thật (một node), 100.000 tin | Cụm 3 node trong compose |
 | Lệnh Cassandra, MinIO, Kafka | | Chưa chạy với server thật |
 | Docker | `docker compose config`, tên image, `npm ci` cho Linux (chạy thử) | Chưa build image, chưa chạy trên Ubuntu |

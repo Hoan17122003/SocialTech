@@ -152,9 +152,12 @@ flowchart LR
     A --> J[LiveKitTokenIssuer]
     A --> M[ChatAdapter:<br/>ghi nhật ký vào chat]
     K <-->|"WebRTC: hình, tiếng"| L[LiveKit]
+    L -->|"webhook: ai vào, ai rời"| V[LiveKitWebhookController] --> A
 ```
 
 Backend **không gọi LiveKit lần nào**. Nó chỉ ký một token, trình duyệt cầm token tới LiveKit, LiveKit kiểm tra chữ ký bằng khóa chung. Phòng tự được tạo khi người đầu tiên vào.
+
+Chiều ngược lại thì có: LiveKit gọi về backend qua **webhook** mỗi khi có người vào hoặc rời phòng (xem [mục 6.4](#64-ai-biết-chắc-một-người-đã-rời)).
 
 | File | Vai trò |
 |---|---|
@@ -162,6 +165,7 @@ Backend **không gọi LiveKit lần nào**. Nó chỉ ký một token, trình d
 | [CallRegistry.cs](../../SocialBackEnd/Application/Services/CallRegistry.cs) | Giữ các cuộc gọi đang chạy, mọi thay đổi qua một khóa |
 | [CallAdapter.cs](../../SocialBackEnd/Application/Services/CallAdapter.cs) | Kiểm tra quyền, đổ chuông, báo thay đổi, ghi nhật ký |
 | [LiveKitTokenIssuer.cs](../../SocialBackEnd/Infrastructure/Call/LiveKitTokenIssuer.cs) | Ký token vào phòng |
+| [LiveKitWebhookController.cs](../../SocialBackEnd/Presentation/Controllers/LiveKitWebhookController.cs), [LiveKitWebhookVerifier.cs](../../SocialBackEnd/Infrastructure/Call/LiveKitWebhookVerifier.cs) | Nhận tin từ LiveKit và kiểm tra chữ ký |
 | [CallTimeoutWorker.cs](../../SocialBackEnd/Infrastructure/Call/CallTimeoutWorker.cs) | Dọn cuộc gọi không ai nhận hoặc người đã mất kết nối |
 | [call-provider.tsx](../../../SocialFrontend/social-tech-fe/src/providers/call-provider.tsx) | Trạng thái phía trình duyệt, vào và rời phòng |
 | [call-overlay.tsx](../../../SocialFrontend/social-tech-fe/src/features/call/components/call-overlay.tsx) | Màn hình gọi, ô từng người, nút bấm |
@@ -237,10 +241,10 @@ sequenceDiagram
         S->>B: call.updated (isEnded = true)
         B->>L: Ngắt phòng
         S->>S: Ghi "Cuộc gọi video · 05:12" vào chat
-    else Mất điện, mất mạng: không gửi được gì
+    else Tab sập, mất điện, mất mạng: không gửi được gì
         Note over L,B: Hình của An mất khi LiveKit thấy đứt kết nối
-        S->>S: Presence: An offline
-        S->>S: Offline liên tục 30 giây → left
+        L->>S: webhook participant_left (An)
+        S->>S: Chờ 10 giây xem An có quay lại không → left
         S->>B: call.updated (isEnded = true)
     end
 ```
@@ -271,7 +275,7 @@ stateDiagram-v2
     Ringing --> Joined: Trả lời
     Ringing --> Declined: Từ chối
     Ringing --> Missed: Sau 45 giây
-    Joined --> Left: Rời, hoặc offline quá 30 giây
+    Joined --> Left: Rời, hoặc mất kết nối quá lâu
     Declined --> Joined: Bấm gọi để vào muộn
     Missed --> Joined: Bấm gọi để vào muộn
     Left --> Joined: Quay lại
@@ -301,16 +305,56 @@ Hai người cùng cúp máy ở cùng một mili giây. Nếu không khóa, c�
 
 Trong khóa chỉ có tính toán trên bộ nhớ. Gửi SignalR và ghi database đều nằm ngoài. Đặt chúng vào trong thì một database chậm sẽ làm mọi cuộc gọi trong hệ thống đứng chờ.
 
-### 6.4 Hai cách phát hiện mất kết nối
+### 6.4 Ai biết chắc một người đã rời
 
-| | Dùng để | Tốc độ |
+Có hai nguồn tin, và chúng trả lời hai câu hỏi khác nhau:
+
+| Nguồn | Câu hỏi nó trả lời | Khi nào người đó bị đưa ra |
 |---|---|---|
-| LiveKit thấy đứt media | Gỡ ô hình của người đó khỏi màn hình | Nhanh |
-| Presence offline + 30 giây | Quyết định cuộc gọi kết thúc | Chậm, có chủ ý |
+| Webhook của LiveKit | Người này có đang ở trong phòng? | Mất media quá 10 giây |
+| Presence | Người này còn mở trang web nào không? | Offline quá 30 giây |
 
-Đi thang máy mất sóng 20 giây thì không nên bị cúp máy. Nhưng cộng các khoảng chờ lại, người ở đầu kia có thể phải đợi hơn một phút: tối đa khoảng 45 giây để presence báo offline, rồi 30 giây chờ thêm, rồi tối đa 5 giây tới lượt quét. Họ vẫn tự cúp máy được bất cứ lúc nào.
+Presence trả lời **sai câu hỏi** khi tab đang gọi bị sập mà tab đọc báo vẫn mở: người đó vẫn online, và cuộc gọi treo mãi. Webhook sửa được, vì LiveKit mới là nơi biết ai đang trong phòng.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Tab đang gọi của Bình
+    participant L as LiveKit
+    participant S as Backend
+    participant W as CallTimeoutWorker
+    participant A as An
+    T-xL: Tab sập
+    Note over L: Không nhận được gì nữa, chờ cho chắc
+    L->>S: POST livekit-webhook: participant_left, phiên PA_1
+    S->>S: Kiểm tra chữ ký, ghi "mất media từ lúc này"
+    alt Bình vào lại trong 10 giây
+        L->>S: participant_joined, phiên PA_2
+        S->>S: Xóa ghi chú
+    else Không quay lại
+        W->>S: Quét mỗi 5 giây: đã quá 10 giây
+        S->>A: call.updated (Bình: left, isEnded = true)
+    end
+```
+
+Đo với LiveKit 1.14.1 trên máy phát triển, một lần cho mỗi trường hợp: tab sập trong khi tab khác vẫn mở thì An được giải phóng sau **30,9 giây**. Phần lớn là thời gian LiveKit chờ trước khi kết luận. Không có webhook thì sau 45 giây vẫn treo.
+
+**Vì sao phải kèm mã phiên?** Bình mở cùng cuộc gọi ở tab thứ hai thì LiveKit đóng tab đầu. Backend nhận "PA_2 vào" rồi mới tới "PA_1 rời". Nếu chỉ nhìn tên người dùng, tin thứ hai sẽ đá Bình ra khỏi cuộc gọi đang diễn ra. So mã phiên thì biết PA_1 là phiên cũ và bỏ qua.
+
+**Vì sao vẫn giữ presence?** LiveKit thử lại vài lần nhưng không đảm bảo webhook luôn tới. Presence là lưới dự phòng, chậm hơn: có thể hơn một phút khi mất mạng.
 
 Khi Redis hỏng và không biết ai online, hệ thống coi mọi người **còn online**: kết thúc trễ đỡ tệ hơn cúp máy oan.
+
+### 6.5 Cấu hình webhook
+
+Đã có sẵn trong `docker-compose.yml`. LiveKit gọi về `http://host.docker.internal:5019/api/calls/livekit-webhook`. Đổi bằng biến `LIVEKIT_WEBHOOK_URL` trong `.env.prod` khi:
+
+- Backend chạy trên Windows còn Docker chạy trong WSL: `host.docker.internal` khi đó trỏ vào WSL, không phải Windows. Dùng địa chỉ IP của Windows nhìn từ WSL, và cho backend nghe trên địa chỉ đó thay vì chỉ `localhost`.
+- Backend ở máy khác, hoặc dùng cổng khác.
+
+Trên Ubuntu có bật `ufw`, cần cho phép container gọi vào cổng 5019 của máy chủ.
+
+Kiểm tra: gọi thử một cuộc rồi chạy `docker logs livekit | grep webhook`. Thấy `sent webhook` là được, `failed to send webhook` là sai địa chỉ hoặc bị chặn.
 
 ## 7. Bảo mật
 
@@ -328,6 +372,7 @@ Khi Redis hỏng và không biết ai online, hệ thống coi mọi người **
 | Token bị lộ | Hết hạn sau 5 phút. LiveKit tự làm mới token cho người đang trong phòng nên cuộc gọi dài không bị đứt |
 | Khóa bí mật bị lộ | Chỉ nằm ở backend và LiveKit, không bao giờ tới trình duyệt. Khóa ngắn hơn 32 byte thì từ chối cấp token |
 | Nghe lén trên đường truyền | WebRTC luôn mã hóa bằng DTLS-SRTP |
+| Giả mạo webhook để cúp máy người khác | Chữ ký phải đúng khóa bí mật và kèm mã băm SHA-256 của nội dung. Token vào phòng của người dùng cùng khóa ký nhưng không có mã băm nên bị từ chối |
 | Trang web bật micro lén | Trình duyệt hỏi quyền, và chỉ cho trên HTTPS hoặc `localhost` |
 
 **Đánh đổi cần biết:** server LiveKit thấy được media ở dạng đã giải mã, vì mã hóa chỉ đi từ máy tới server. Muốn cả server cũng không xem được thì cần mã hóa đầu cuối (SFrame). LiveKit hỗ trợ, nhưng khi đó ta phải tự lo việc phân phối khóa, và mất khả năng ghi hình hay tạo phụ đề ở server.
@@ -404,11 +449,10 @@ Chưa làm. Sắp theo lợi ích so với công sức:
 | 3 | Dùng preset `speech` (24 kbps) cho gọi thoại | Giảm một nửa băng thông tiếng | Nhạc nghe kém hơn |
 | 4 | Giới hạn camera 360p khi trên 9 người | Nhẹ máy người gửi | Phóng to một người thì mờ |
 | 5 | Chỉ hiện hình 9 người đang nói, còn lại hiện ảnh đại diện | Nhẹ CPU giải mã, thường là điểm nghẽn ở nhóm đông | Phải làm phân trang |
-| 6 | Nhận webhook `participant_left` từ LiveKit | Biết ai rời thật trong vài giây, không phụ thuộc presence | Thêm endpoint, phải kiểm tra chữ ký |
-| 7 | Bật TURN/TLS ở cổng 443 | Gọi được từ mạng công ty chặn chặt | Cần tên miền và chứng chỉ, trễ hơn |
-| 8 | Codec VP9 hoặc AV1 | Cùng chất lượng, ít băng thông hơn | Tốn CPU; dynacast chỉ dừng được cả luồng, không dừng từng mức |
+| 6 | Bật TURN/TLS ở cổng 443 | Gọi được từ mạng công ty chặn chặt | Cần tên miền và chứng chỉ, trễ hơn |
+| 7 | Codec VP9 hoặc AV1 | Cùng chất lượng, ít băng thông hơn | Tốn CPU; dynacast chỉ dừng được cả luồng, không dừng từng mức |
 
-**Nên làm số 6 đầu tiên**, vì nó sửa sự chính xác chứ không chỉ tốc độ: LiveKit mới là nơi biết chắc ai đang trong phòng.
+**Nên làm số 6 đầu tiên** nếu có người dùng ở mạng công ty: với họ đây là khác biệt giữa gọi được và không gọi được, còn các mục khác chỉ là nhanh hơn.
 
 ### Tối ưu thì phải đo gì
 
@@ -420,7 +464,7 @@ Chưa làm. Sắp theo lợi ích so với công sức:
 | Số khung hình bị đứng | Trải nghiệm video |
 | Băng thông ra của server | Tiền |
 
-Trình duyệt cung cấp gần hết qua `RTCPeerConnection.getStats()`. Hệ thống **chưa thu thập** các số này. Nên có chúng trước khi làm các mục 3, 4, 5, 8, nếu không sẽ không biết đã tốt lên hay chưa.
+Trình duyệt cung cấp gần hết qua `RTCPeerConnection.getStats()`. Hệ thống **chưa thu thập** các số này. Nên có chúng trước khi làm các mục 3, 4, 5, 7, nếu không sẽ không biết đã tốt lên hay chưa.
 
 ## 11. Mở rộng quy mô
 
@@ -457,9 +501,10 @@ flowchart TB
 |---|---|---|---|
 | SFU cho mọi cuộc gọi | Một đường code, nhóm 20 người | Tốn băng thông server cả với 1-1 | Tiền băng thông của 1-1 quá lớn |
 | Tự chạy LiveKit | Không trả tiền theo phút, dữ liệu ở nhà | Tự vận hành, một địa điểm | Người dùng ở nhiều châu lục |
-| Backend không gọi LiveKit | Ít phụ thuộc, dễ test | Không đuổi được người khỏi phòng, không biết ai rời thật | Cần kiểm duyệt cuộc gọi |
+| Backend không gọi LiveKit, chỉ nhận webhook | Ít phụ thuộc, dễ test | Không đuổi được người khỏi phòng | Cần kiểm duyệt cuộc gọi |
 | Trạng thái trong bộ nhớ | Đơn giản, khóa thường là đủ | Khởi động lại là quên; chỉ một server | Cần server thứ hai |
-| Chờ 30 giây khi mất mạng | Chịu được mạng chập chờn | Người kia chờ lâu | Có webhook |
+| Chờ thêm 10 giây sau khi LiveKit báo mất người | Chịu được mạng chập chờn, tải lại tab | Người kia chờ khoảng nửa phút | Người dùng phàn nàn chờ lâu |
+| Webhook chỉ ghi nhận, bộ quét mới kết thúc cuộc gọi | Một nơi duy nhất ra quyết định | Trễ thêm tối đa 5 giây | Cần phản ứng tức thì |
 | Giới hạn 20 người | Theo cách Teams làm với nhóm chat | Nhóm lớn không gọi được | Đã đo tải |
 | Đổ chuông mọi thành viên rảnh | Ai cũng biết có cuộc gọi | Nhóm 20 người reo cùng lúc | Người dùng thấy phiền |
 
@@ -467,7 +512,7 @@ flowchart TB
 
 1. Tách phần cần *đúng* (báo hiệu) khỏi phần cần *nhanh* (media).
 2. Tính trên giấy trước. Bảng ở mục 3 đủ loại P2P cho nhóm 20 người mà không cần viết dòng code nào.
-3. Hỏi "ai biết sự thật?" cho từng dữ kiện. Lỗi ở mục 5.3 sinh ra vì dùng presence để đoán điều mà chỉ trình duyệt và LiveKit biết.
+3. Hỏi "ai biết sự thật?" cho từng dữ kiện. Lỗi ở mục 5.3 sinh ra vì dùng presence để đoán điều mà chỉ trình duyệt và LiveKit biết. Webhook sửa đúng chỗ đó.
 4. Với mỗi bước, hỏi "nếu tin này không bao giờ tới thì sao?". Mỗi trạng thái chờ đều phải có hạn.
 5. Ghi lại điều kiện để đổi ý, như cột cuối ở trên.
 
@@ -478,6 +523,7 @@ flowchart TB
 | LiveKit chết | "Không kết nối được máy chủ cuộc gọi"; đang gọi thì báo bị ngắt | Báo rời cuộc gọi. Chat không ảnh hưởng |
 | Mạng chập chờn | "Mạng yếu, đang kết nối lại..." | LiveKit tự nối lại |
 | Backend khởi động lại | Đang nói thì **vẫn nói tiếp**, vì media không qua backend | Quên cuộc gọi: cúp máy không ghi nhật ký, người kia phải tự cúp |
+| Webhook không tới được backend | Không thấy gì khác | LiveKit thử lại vài lần. Không được thì presence vẫn dọn cuộc gọi, chậm hơn, và sót trường hợp còn tab khác đang mở |
 | SignalR đứt nhưng media còn | Vẫn nói chuyện bình thường | Nối lại trong 30 giây sau khi bị coi là offline thì không sao |
 | Redis chết | Đang nói thì vẫn nói tiếp; khó gọi mới vì thông báo realtime không tới | Coi mọi người còn online |
 | Thiếu micro hoặc camera | Báo lỗi cụ thể, vẫn nghe được | |
@@ -489,7 +535,7 @@ flowchart TB
 ### Giới hạn hiện tại
 
 - Chưa đo với 20 người, với mạng thật giữa hai địa điểm, và với TURN. Đã kiểm tra tới 3 người, trên một máy, với camera mô phỏng, trên Edge.
-- Đóng tab đột ngột (mất điện, trình duyệt sập) khi còn **tab khác** đang mở: vẫn là online nên cuộc gọi không tự hết hạn. Người kia cúp máy là xong. Webhook ở mục 10 sửa được hẳn.
+- Người bấm nhận rồi sập trước khi nối tới LiveKit, trong khi còn tab khác đang mở: không có webhook nào nói về họ, nên người kia phải tự cúp máy.
 - Người bị xóa khỏi nhóm giữa cuộc gọi vẫn ở trong phòng tới khi tự rời.
 - Đóng hết trang web thì không có chuông: chưa có thông báo đẩy.
 - Chưa có chia sẻ màn hình, ghi hình, chọn micro và camera.
@@ -510,7 +556,8 @@ Câu hỏi tự kiểm tra:
 2. Vì sao backend khởi động lại mà hai người vẫn nói chuyện được? (mục 4)
 3. Vì sao không ghi nhật ký cuộc gọi ở bên trong khóa? (mục 6.3)
 4. Bỏ `keepalive` thì lỗi nào quay lại? (mục 5.3)
-5. Có webhook rồi thì có cần khoảng chờ 30 giây nữa không? (mục 6.4 và 10, câu hỏi mở)
+5. Vì sao tin "đã rời" phải kèm mã phiên? (mục 6.4)
+6. Có webhook rồi thì có bỏ được việc kiểm tra presence không? (mục 6.4, câu hỏi mở)
 
 ## 15. Từ khóa và nguồn đọc thêm
 
