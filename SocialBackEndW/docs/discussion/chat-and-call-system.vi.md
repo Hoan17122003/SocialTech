@@ -59,10 +59,12 @@ flowchart LR
     H <-->|backplane giữa các server| R
     A --> M[(MinIO: ảnh)]
     A -->|hàng đợi trong bộ nhớ| W[SideEffectWorker]
-    W --> Q[Kafka] --> P[UpdatePreviewAndSearch]
-    W -.->|Kafka lỗi| P
+    W --> Q[Kafka]
+    Q -->|làn Fast| P[UpdateInboxPreview]
+    Q -->|làn ChatSearch| I[IndexChatMessage]
+    W -.->|Kafka lỗi| P & I
     P --> S
-    P --> E[(Elasticsearch: tìm kiếm)]
+    I --> E[(Elasticsearch: tìm kiếm)]
     B <-->|WebRTC: hình và tiếng| L[LiveKit]
 ```
 

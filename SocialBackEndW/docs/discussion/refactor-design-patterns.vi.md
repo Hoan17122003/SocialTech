@@ -510,7 +510,7 @@ catch (Exception ex) when (!token.IsCancellationRequested)
 
 **Vấn đề.** Consumer xử lý từng message. Kiểm duyệt AI mất vài giây, gửi 100 email cũng vậy. Nếu nằm chung hàng, preview chat và thông báo bình luận phải chờ.
 
-**Suy nghĩ.** Tên gọi lấy từ vách ngăn của tàu: một khoang ngập nước thì các khoang khác vẫn khô. Chia thành bốn làn, mỗi làn có topic và luồng riêng: `Fast`, `Background` (kiểm duyệt, quét virus), `AccountEmail` (chào mừng, quên mật khẩu) và `MassEmail` (báo cho follower).
+**Suy nghĩ.** Tên gọi lấy từ vách ngăn của tàu: một khoang ngập nước thì các khoang khác vẫn khô. Chia thành năm làn, mỗi làn có luồng riêng: `Fast`, `Background` (kiểm duyệt, quét virus), `AccountEmail` (chào mừng, quên mật khẩu) `MassEmail` (báo cho follower) và `ChatSearch` (chép tin nhắn vào Elasticsearch).
 
 **Sau** ([KafkaEventConsumer.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventConsumer.cs)):
 
@@ -521,6 +521,7 @@ public static string[] TopicsOf(KafkaLane lane, KafkaTopicOptions topics) => lan
     KafkaLane.Background => [topics.Background],
     KafkaLane.AccountEmail => [topics.Notification],
     KafkaLane.MassEmail => [topics.MassEmail],
+    KafkaLane.ChatSearch => [topics.ChatMessageSent],
     _ => throw new ArgumentOutOfRangeException(nameof(lane))
 };
 ```
@@ -529,7 +530,7 @@ Bản đầu chỉ có hai làn, và email nằm chung với kiểm duyệt. Khi
 
 **Bẫy khi tách làn:** consumer group mới bắt đầu đọc từ message **cũ nhất** còn lưu. Nếu `AccountEmail` dùng group mới, mọi email chào mừng và quên mật khẩu còn trong Kafka sẽ được gửi lại. Vì vậy nó dùng chung group với làn `Fast`, làn đã đọc topic này trước đó.
 
-Sự kiện nào vào làn chậm do publisher quyết định ([KafkaEventPublisher.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventPublisher.cs)). Bốn làn là bốn đối tượng của **cùng một class**:
+Sự kiện nào vào làn chậm do publisher quyết định ([KafkaEventPublisher.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventPublisher.cs)). Năm làn là năm đối tượng của **cùng một class**:
 
 ```csharp
 // Registered by hand: AddHostedService keeps only one instance per class.
@@ -538,6 +539,24 @@ foreach (var lane in Enum.GetValues<KafkaLane>())
 ```
 
 `AddHostedService` bỏ qua lần đăng ký thứ hai của cùng một kiểu, nên phải đăng ký bằng tay. Đây là lỗi âm thầm dễ gặp.
+
+**Một topic, hai làn.** `ChatMessageSent` cần hai việc: cập nhật preview (nhanh) và chép vào Elasticsearch (có thể treo). Trước đây một handler làm cả hai, nên Elasticsearch treo thì thông báo bình luận cũng phải chờ. Giờ tách thành `UpdateInboxPreview` và `IndexChatMessage`, mỗi handler một làn. Hai làn cùng đọc một topic nhưng khác consumer group, nên Kafka giao mỗi tin cho **cả hai** và nhớ vị trí riêng của từng group:
+
+```csharp
+public static bool Handles(KafkaLane lane, Type handler)
+    => (lane == KafkaLane.ChatSearch) == (handler == typeof(IndexChatMessage));
+```
+
+Email follower thì dùng topic riêng, vì đó là một sự kiện mới. Ở đây sự kiện giữ nguyên, chỉ thêm người đọc, nên thêm topic là gửi Kafka hai lần cho cùng một nội dung.
+
+Group mới cũng đọc lại mọi tin chat còn lưu. Khác với email, việc này vô hại: Elasticsearch bỏ qua phiên bản nó đã có, và tin từng bị sót được bù lại.
+
+| Elasticsearch treo, gửi 10 tin chat rồi một sự kiện khác (máy dev, Kafka thật) | Trước | Sau |
+|---|---|---|
+| Làn `Fast` bị giữ mỗi tin | 60 giây | không bị giữ |
+| Sự kiện khác được xử lý | sau hơn 3 phút (dừng đo) | sau khoảng 1 giây |
+
+Con số 60 giây cũng là một bài học: code đã đặt giới hạn 5 giây cho từng lời gọi, nhưng thư viện tự gọi kiểm tra server trước và dùng giới hạn mặc định. Vì vậy giới hạn giờ đặt ở `ConnectionSettings`, áp dụng cho mọi lời gọi.
 
 **Đánh đổi.** Mỗi làn thêm một luồng và một kết nối Kafka. Hai sự kiện ở hai làn không còn thứ tự với nhau. Muốn xử lý nhanh hơn thì tăng partition và số server; một consumer vẫn làm từng message một.
 
@@ -1021,7 +1040,7 @@ await notifications.SendAsync(integrationEvent.FollowerIds, NotificationType.Art
 await publisher.PublishAsync(new EmailFollowersIntegrationEvent(articleId, integrationEvent.FollowerIds), ...);
 ```
 
-Có bốn làn, xem [bài 9](#bài-9). Email tài khoản và email hàng loạt cũng tách nhau: người quên mật khẩu không nên chờ sau 1.000 email thông báo.
+Có năm làn, xem [bài 9](#bài-9). Email tài khoản và email hàng loạt cũng tách nhau: người quên mật khẩu không nên chờ sau 1.000 email thông báo.
 
 ### Bước 2: Object Pool cho kết nối SMTP
 
@@ -1087,7 +1106,7 @@ Cùng một lỗi phải vá ở nhiều nơi thì chỗ sửa đúng thường 
 
 **Đánh đổi.**
 
-- Bốn làn là bốn consumer cho mỗi server: thêm luồng và kết nối Kafka.
+- Năm làn là năm consumer cho mỗi server: thêm luồng và kết nối Kafka.
 - Kết nối rảnh vẫn chiếm chỗ tới lần gửi sau. Kết nối rảnh quá một phút sẽ bị thay.
 - Link ảnh sống 60 đến 90 phút thay vì đúng 60. Ai có link thì xem được lâu hơn một chút.
 - Hồ sơ chỉ liệt kê 20 bài mới nhất và 300 ký tự đầu mỗi bài. Tổng số bài vẫn đúng.

@@ -125,11 +125,12 @@ flowchart LR
     T -->|email tài khoản| N[[socialtech.notifications]]
     T -->|email hàng loạt| M[[socialtech.mass-email]]
     F --> CF[Consumer làn Fast]
+    F -->|chỉ topic chat| CS[Consumer làn ChatSearch]
     G --> CB[Consumer làn Background]
     N --> CN[Consumer làn AccountEmail]
     M --> CM[Consumer làn MassEmail]
-    CF & CB & CN & CM --> E[IIntegrationEventHandler]
-    CF & CB & CN & CM -->|hỏng 3 lần| D[[dead-letter]]
+    CF & CB & CN & CM & CS --> E[IIntegrationEventHandler]
+    CF & CB & CN & CM & CS -->|hỏng 3 lần| D[[dead-letter]]
 ```
 
 | Sự kiện | Phát khi | Ai xử lý | Làn |
@@ -144,9 +145,9 @@ flowchart LR
 | `CommentCreated` | Bình luận mới được duyệt | `AnnounceComment` | Fast |
 | `ProfileImageUploaded` | Đổi ảnh đại diện | `CheckProfileImage` | Background |
 | `ChatImagesSent` | Gửi tin có ảnh (ghi outbox **trước** khi ghi tin vào Cassandra) | `CheckChatImages` | Background |
-| `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdatePreviewAndSearch` | Fast |
+| `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdateInboxPreview`<br/>`IndexChatMessage` | Fast<br/>ChatSearch |
 
-Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
+Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
 
 **Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Hiện chưa có công cụ tự phát lại dead-letter: người vận hành phải theo dõi topic này.
 
@@ -262,8 +263,10 @@ flowchart LR
     D --> CA[(Cassandra)]
     D --> RT[SignalR tới thành viên]
     D --> Q[Hàng đợi trong bộ nhớ]
-    Q --> K[[Kafka]] --> U[UpdatePreviewAndSearch]
-    Q -.->|Kafka lỗi, bỏ qua 30 giây| U
+    Q --> K[[Kafka]]
+    K -->|làn Fast| U[UpdateInboxPreview]
+    K -->|làn ChatSearch| I[IndexChatMessage]
+    Q -.->|Kafka lỗi, bỏ qua 30 giây| U & I
 ```
 
 - Người nhận thấy tin ngay sau khi Cassandra ghi xong. Preview và tìm kiếm cập nhật sau.
@@ -325,7 +328,7 @@ Phần này mới được kiểm chứng bằng test với Redis thật, chưa 
 |---|---|
 | Log báo use case quá 500 ms | Xem câu truy vấn của đúng use case đó trước |
 | Làn Background hoặc MassEmail tồn đọng ngày càng nhiều | Tăng partition và số server |
-| Elasticsearch hay ngừng chạy và thông báo bình luận đến chậm | Tách việc cập nhật tìm kiếm chat khỏi làn Fast |
+| Elasticsearch hay ngừng chạy lâu và dead-letter đầy tin chat | Cho làn ChatSearch tạm dừng đọc tới khi Elasticsearch chạy lại |
 | Tác giả có nhiều hơn 20 bài và cần xem bài cũ trong hồ sơ | Thêm phân trang bài viết cho hồ sơ |
 | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key Redis |
 | MySQL quá tải vì đọc | Thêm read replica cho `IArticleReadStore` |
