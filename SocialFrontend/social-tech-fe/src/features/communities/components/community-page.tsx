@@ -159,7 +159,7 @@ export function CommunityPage({ communityId }: { communityId: number }) {
                 />
             )}
             {canRead ? (
-                <NewComposer communityId={communityId} />
+                <NewComposer communityId={communityId} canManageCommunity={community.canManage} />
             ) : (
                 <EmptyState
                     title="Đây là cộng đồng kín"

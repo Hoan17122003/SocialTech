@@ -23,6 +23,7 @@ export function ArticleCard({
     onToggleSave,
     onReport,
     onHideSimilar,
+    onRemoveFromCommunity,
     onDelete,
     onOpenReactionPicker,
     onScheduleCloseReactionPicker,
@@ -135,6 +136,18 @@ export function ArticleCard({
                                 >
                                     <span>Báo cáo vi phạm</span>
                                     <span>🚩</span>
+                                </button>
+                            )}
+                            {onRemoveFromCommunity && (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={deletingArticleId === article.id}
+                                    onClick={() => onRemoveFromCommunity(article)}
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                                >
+                                    <span>Gỡ khỏi cộng đồng</span>
+                                    <span>🚫</span>
                                 </button>
                             )}
                             {article.isPermissionEdit && (

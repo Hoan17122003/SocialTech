@@ -55,6 +55,10 @@ export const communitiesApi = {
     decide(id: number, publicId: string, decision: MemberDecision) {
         return httpClient.post(`/api/Community/${id}/members/${publicId}/${decision}`);
     },
+    /** For managers only. The article stays with its author. */
+    removeArticle(id: number, articleId: number) {
+        return httpClient.delete(`/api/Community/${id}/articles/${articleId}`);
+    },
     setMember(id: number, isMember: boolean) {
         const path = `/api/Community/${id}/membership`;
         return isMember ? httpClient.put(path) : httpClient.delete(path);

@@ -11,6 +11,8 @@ export type ArticleCardProps = {
     onToggleSave: (article: BasicArticle) => void;
     onReport: (articleId: number) => void;
     onHideSimilar: (article: BasicArticle) => void;
+    /** Only for managers, on the page of their community. */
+    onRemoveFromCommunity?: (article: BasicArticle) => void;
     onDelete: (article: BasicArticle) => void;
     onOpenReactionPicker: (articleId: number) => void;
     onScheduleCloseReactionPicker: () => void;

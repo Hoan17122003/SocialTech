@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
 import type { BasicArticle, Reaction } from '@/features/articles/contracts';
+import { communitiesApi } from '@/features/communities/communities-api';
 import { getArticleCategory } from '../utils/article.utils';
 
 type Options = {
@@ -105,20 +106,35 @@ export function useNewsInteractions({ setArticles }: Options) {
         showNotice(`Đã ẩn bớt bài tương tự "${getArticleCategory(article)}".`);
     };
 
-    const deleteArticle = async (article: BasicArticle) => {
+    /** Asks first, then takes the article off the list once the server has done it. */
+    const removeArticle = async (article: BasicArticle, question: string, remove: () => Promise<unknown>, done: string) => {
         setOpenMenuArticleId(null);
-        if (!article.isPermissionEdit || !window.confirm('Bạn có chắc muốn xóa bài viết này?')) return;
+        if (!window.confirm(question)) return;
         setDeletingArticleId(article.id);
         try {
-            await articlesApi.remove(article.id);
+            await remove();
             setArticles((current) => current.filter((item) => item.id !== article.id));
-            showNotice('Đã xóa bài viết.');
+            showNotice(done);
         } catch (err) {
-            console.error('Failed to delete article:', err);
-            showNotice(err instanceof ApiError ? err.message : 'Không thể xóa bài viết. Vui lòng thử lại.');
+            console.error('Failed to remove article:', err);
+            showNotice(err instanceof ApiError ? err.message : 'Không thể thực hiện. Vui lòng thử lại.');
         } finally {
             setDeletingArticleId(null);
         }
+    };
+
+    const deleteArticle = (article: BasicArticle) =>
+        removeArticle(article, 'Bạn có chắc muốn xóa bài viết này?', () => articlesApi.remove(article.id), 'Đã xóa bài viết.');
+
+    const removeFromCommunity = async (article: BasicArticle) => {
+        const { communityId } = article;
+        if (!communityId) return;
+        await removeArticle(
+            article,
+            `Gỡ bài "${article.title}" khỏi cộng đồng? Bài vẫn thuộc về tác giả và họ sẽ được thông báo.`,
+            () => communitiesApi.removeArticle(communityId, article.id),
+            'Đã gỡ bài khỏi cộng đồng.',
+        );
     };
 
     return {
@@ -138,5 +154,6 @@ export function useNewsInteractions({ setArticles }: Options) {
         toggleSaveArticle,
         hideSimilarArticle,
         deleteArticle,
+        removeFromCommunity,
     };
 }
