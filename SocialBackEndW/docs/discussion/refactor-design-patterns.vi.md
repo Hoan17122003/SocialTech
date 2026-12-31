@@ -558,6 +558,28 @@ Group mới cũng đọc lại mọi tin chat còn lưu. Khác với email, vi�
 
 Con số 60 giây cũng là một bài học: code đã đặt giới hạn 5 giây cho từng lời gọi, nhưng thư viện tự gọi kiểm tra server trước và dùng giới hạn mặc định. Vì vậy giới hạn giờ đặt ở `ConnectionSettings`, áp dụng cho mọi lời gọi.
 
+**Server hỏng khác với tin hỏng.** Thử 3 lần rồi đưa vào dead-letter là đúng với một tin bị lỗi. Nhưng khi Elasticsearch ngừng một giờ thì **mọi** tin đều lỗi, và dead-letter đầy tin không có gì sai. Vì vậy adapter phân biệt hai trường hợp:
+
+| Lỗi | Exception | Consumer làm gì |
+|---|---|---|
+| Không kết nối được, hết giờ, đầy ổ đĩa (403, 429), lỗi 5xx | `ServiceUnavailableException` | Chờ 10 giây rồi đọc lại **đúng tin đó** |
+| Elasticsearch từ chối nội dung | Loại khác | Thử 3 lần rồi vào dead-letter |
+
+```csharp
+catch (ServiceUnavailableException ex)
+{
+    Task.Delay(UnavailableDelay, stoppingToken).GetAwaiter().GetResult();
+    consumer.Seek(result.TopicPartitionOffset);
+    continue;
+}
+```
+
+Kafka vốn đã là một hàng đợi bền, nên để tin nằm ở đó thay vì chép sang nơi khác. Dùng `Seek` rồi đọc lại, không lặp tại chỗ, vì Kafka loại consumer không đọc gì trong 5 phút. Chỉ làm được vậy vì `ChatSearch` có làn riêng: ở làn chung, chờ như thế sẽ chặn mọi việc khác.
+
+Các tin thật sự vào dead-letter thì admin phát lại bằng `POST api/DeadLetter/replay` sau khi sửa xong nguyên nhân ([KafkaDeadLetterReplay.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaDeadLetterReplay.cs)). Mỗi lần gọi chỉ đọc tới điểm cuối **tại lúc bắt đầu**. Nếu không, tin vẫn lỗi sẽ quay lại dead-letter và vòng lặp không bao giờ dừng.
+
+Khi Kafka cũng hỏng, backend tự làm hai việc này. `ChatMessageSideEffectWorker` cũng chia hai vòng lặp, nên preview không chờ Elasticsearch. Phần tìm kiếm nằm trong bộ nhớ, tối đa 10.000 tin, và mất nếu server khởi động lại đúng lúc đó.
+
 **Đánh đổi.** Mỗi làn thêm một luồng và một kết nối Kafka. Hai sự kiện ở hai làn không còn thứ tự với nhau. Muốn xử lý nhanh hơn thì tăng partition và số server; một consumer vẫn làm từng message một.
 
 ---

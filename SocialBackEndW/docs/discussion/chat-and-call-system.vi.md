@@ -342,7 +342,7 @@ Những chỗ dễ sai:
 | Người bị xóa vẫn nhận tin | Vẫn còn trong SignalR group | Gửi theo danh sách thành viên hiện tại |
 | Người nhận bị ngắt kết nối khi người gửi tải lại trang | Truyền `CancellationToken` của người gửi vào `SendAsync`; SignalR đóng kết nối nhận khi việc ghi bị hủy | `IChatRealtime.SendAsync` không nhận token nữa |
 | Tải inbox mất khoảng 1,6 giây khi có 200.000 hội thoại | Truy vấn lọc từ bảng hội thoại nên MySQL đọc mọi hội thoại trong hệ thống | Bắt đầu từ các dòng thành viên của chính người dùng, vốn có index theo `UserId`. Người ở trong cộng đồng 100.000 thành viên: 71 ms |
-| Tin Kafka xử lý lỗi bị bỏ qua mãi mãi | Consumer gặp lỗi vẫn đọc tiếp | Thử 3 lần với sự kiện lặp lại được, sau đó đưa vào topic `socialtech.dead-letter` |
+| Tin Kafka xử lý lỗi bị bỏ qua mãi mãi | Consumer gặp lỗi vẫn đọc tiếp | Thử 3 lần với sự kiện lặp lại được, sau đó đưa vào topic `socialtech.dead-letter`. Elasticsearch ngừng thì chờ, không tính là lỗi của tin |
 | Chỉ thấy 100 hội thoại đầu | FE không tải thêm | Tải tiếp khi cuộn, mỗi trang 50 |
 | "Đã xem" khi người nhận chưa nhìn thấy tin | Chỉ xét tab đang hiển thị, và đánh dấu tới giờ hiện tại | Xét cả cửa sổ và vị trí cuộn, đánh dấu tới giờ của tin đang hiện |
 | Trả lời được vào tin đã xóa | Không kiểm tra | `SendMessageAsync` từ chối |
@@ -458,7 +458,7 @@ Cần HTTPS (Caddy hoặc Nginx đứng trước) để dùng được micro và
 cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 ```
 
-125 test chạy handler và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Các test cần Redis thật (online, cuộc gọi, giới hạn tốc độ) và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`). Tương tự, `SOCIALTECH_TEST_CASSANDRA` (`127.0.0.1:9042`), `SOCIALTECH_TEST_CLAMAV` (`localhost:3310`) và `SOCIALTECH_TEST_MYSQL` bật các test chạy với server thật.
+125 test chạy handler và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Các test cần Redis thật (online, cuộc gọi, giới hạn tốc độ) và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`). Tương tự, `SOCIALTECH_TEST_CASSANDRA` (`127.0.0.1:9042`), `SOCIALTECH_TEST_CLAMAV` (`localhost:3310`), `SOCIALTECH_TEST_KAFKA` (`localhost:9092`) và `SOCIALTECH_TEST_MYSQL` bật các test chạy với server thật.
 
 | Phần | Đã kiểm tra bằng | Chưa kiểm tra |
 |---|---|---|
@@ -492,7 +492,7 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 |---|---|---|
 | Mọi cuộc gọi nằm chung một key Redis | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key. Khi chạy từ 2 backend, load balancer cần sticky session cho SignalR |
 | Redis ngừng thì không gửi được tin và mất realtime | Khi cần độ sẵn sàng cao | Redis Sentinel hoặc Cluster |
-| Không ai đọc topic `socialtech.dead-letter` | Khi vận hành thật | Cảnh báo khi topic có tin, công cụ gửi lại |
+| Không có cảnh báo khi `socialtech.dead-letter` có tin (gửi lại bằng `POST api/DeadLetter/replay`) | Khi vận hành thật | Cảnh báo theo số tin trong topic |
 | Backend khởi động lại thì mất trạng thái cuộc gọi đang diễn ra | Khi triển khai thường xuyên | Như trên |
 | Người bị xóa khỏi nhóm giữa cuộc gọi vẫn ở trong phòng tới khi tắt máy | Khi cần kiểm duyệt chặt | Gọi API `RemoveParticipant` của LiveKit |
 | Không có TURN | Khi người dùng ở mạng công ty chặn UDP và cổng 7881 | Bật TURN/TLS của LiveKit ở cổng 443 |

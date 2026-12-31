@@ -149,7 +149,9 @@ flowchart LR
 
 Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
 
-**Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Hiện chưa có công cụ tự phát lại dead-letter: người vận hành phải theo dõi topic này.
+**Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Riêng `ServiceUnavailableException` (server cần dùng đang ngừng) thì consumer chờ và đọc lại tin đó, không đưa vào dead-letter; hiện chỉ Elasticsearch báo lỗi này.
+
+**Dead-letter.** Sau khi sửa nguyên nhân, admin gọi `POST api/DeadLetter/replay` để xử lý lại. Kafka mặc định chỉ giữ tin 7 ngày, và chưa có cảnh báo tự động, nên vẫn phải theo dõi topic này.
 
 ## 5. Kiến trúc từng chức năng
 
@@ -269,6 +271,8 @@ flowchart LR
     Q -.->|Kafka lỗi, bỏ qua 30 giây| U & I
 ```
 
+- Elasticsearch ngừng thì `IndexChatMessage` chờ, và tin được bù khi nó chạy lại. Preview không bị ảnh hưởng, kể cả khi Kafka cũng hỏng.
+
 - Người nhận thấy tin ngay sau khi Cassandra ghi xong. Preview và tìm kiếm cập nhật sau.
 - Chat **không** dùng outbox, vì tin nhắn ở Cassandra không chung transaction với MySQL. Server chết đột ngột có thể làm thiếu vài preview, nhưng không mất tin nhắn đã ghi.
 - Ảnh được quét virus ở nền. Tin đến ngay, còn ảnh hiện "Đang kiểm tra" cho tới khi `CheckChatImages` gửi `chat.message.updated`.
@@ -328,7 +332,7 @@ Phần này mới được kiểm chứng bằng test với Redis thật, chưa 
 |---|---|
 | Log báo use case quá 500 ms | Xem câu truy vấn của đúng use case đó trước |
 | Làn Background hoặc MassEmail tồn đọng ngày càng nhiều | Tăng partition và số server |
-| Elasticsearch hay ngừng chạy lâu và dead-letter đầy tin chat | Cho làn ChatSearch tạm dừng đọc tới khi Elasticsearch chạy lại |
+| ClamAV hoặc Gemini hay ngừng lâu và dead-letter đầy bài chờ duyệt | Cho adapter của chúng ném `ServiceUnavailableException`, sau khi tách làn riêng |
 | Tác giả có nhiều hơn 20 bài và cần xem bài cũ trong hồ sơ | Thêm phân trang bài viết cho hồ sơ |
 | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key Redis |
 | MySQL quá tải vì đọc | Thêm read replica cho `IArticleReadStore` |
