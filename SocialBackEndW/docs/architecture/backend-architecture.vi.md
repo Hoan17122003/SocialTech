@@ -151,7 +151,9 @@ Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng ch�
 
 **Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Riêng `ServiceUnavailableException` (server cần dùng đang ngừng) thì consumer chờ và đọc lại tin đó, không đưa vào dead-letter; hiện chỉ Elasticsearch báo lỗi này.
 
-**Dead-letter.** Sau khi sửa nguyên nhân, admin gọi `POST api/DeadLetter/replay` để xử lý lại. Kafka mặc định chỉ giữ tin 7 ngày, và chưa có cảnh báo tự động, nên vẫn phải theo dõi topic này.
+**Dead-letter.** Sau khi sửa nguyên nhân, admin gọi `POST api/DeadLetter/replay` để xử lý lại. Kafka mặc định chỉ giữ tin 7 ngày. Có tin trong dead-letter thì mọi admin nhận thông báo trong app, nhắc lại mỗi giờ.
+
+**Theo dõi.** `GET api/DeadLetter/status` (chỉ admin) cho biết số tin tồn và độ trễ của từng làn trên server đó. `/health/live` cho biết tiến trình còn sống; `/health/ready` cho biết từng server phụ thuộc còn chạy không. Lý do tách ra: [bài 20](../discussion/refactor-design-patterns.vi.md#bài-20).
 
 ## 5. Kiến trúc từng chức năng
 
@@ -174,7 +176,8 @@ sequenceDiagram
 
 - Mỗi lần đăng nhập là một phiên. Đăng xuất chỉ kết thúc phiên đó; đặt lại mật khẩu kết thúc tất cả; đổi mật khẩu giữ lại thiết bị đang dùng.
 - Đổi mật khẩu cần mật khẩu hiện tại. Nhập sai được đếm chung với đăng nhập sai.
-- Access token đã phát vẫn dùng được tới khi hết hạn (tối đa 120 phút), kể cả khi phiên của nó đã bị đóng.
+- Đổi hoặc đặt lại mật khẩu làm **mọi** access token cũ mất giá trị ngay ([AccessRevoker.cs](../../SocialBackEnd/Application/Features/Auth/AccessRevoker.cs)). Thiết bị đang dùng tự xin token mới. Kết nối SignalR đang mở thì còn sống tới khi ngắt.
+- Email chưa xác minh thì không đăng nhập được: đúng mật khẩu trả 403, sai mật khẩu vẫn trả 401. Link xác minh dẫn tới trang có nút bấm, vì nhiều chương trình thư tự mở link.
 - Frontend chỉ gửi một yêu cầu làm mới token, dù nhiều request cùng hết hạn. Lý do: [bài 17](../discussion/refactor-design-patterns.vi.md#bài-17).
 - Database chỉ giữ SHA-256 của refresh token.
 - Hai loại token có `audience` khác nhau, nên không dùng thay nhau được.
@@ -184,9 +187,12 @@ sequenceDiagram
 Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 
 - Theo dõi bằng `PublicId`: `POST /api/User/follow/{publicId}` và `unfollow/{publicId}`. Id số không bao giờ ra khỏi backend. Hai người theo dõi nhau thì chat 1-1 được.
+- Tài khoản riêng tư: theo dõi trở thành **yêu cầu**, chủ tài khoản trả lời ở `follow-requests/{publicId}/accept` hoặc `decline`. Người đang theo dõi từ trước được giữ nguyên.
+- Tìm người bằng `GET /api/User/search?text=`.
+- Vai trò kiểm duyệt do admin cấp ở `PUT /api/User/moderator/{publicId}`. Admin đầu tiên phải đặt trong database.
 - Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
 - Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
-- Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả. Nó liệt kê 20 bài mới nhất, 300 ký tự đầu mỗi bài; `postCounts` là tổng số.
+- Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả. `postCounts` là tổng số bài; danh sách đầy đủ lấy ở `GET /api/Article/list/Author`.
 - Ảnh đại diện mới chỉ thay ảnh cũ sau khi quét virus xong. Ảnh nhiễm bị xóa và người dùng nhận thông báo.
 
 ### 5.3 Bài viết, kiểm duyệt và bảng tin
@@ -235,6 +241,31 @@ flowchart LR
 - `Moderation:Enabled=false` tắt kiểm duyệt, dùng cho máy không có khóa Gemini.
 - Video được quét virus, nhưng chưa được kiểm tra nội dung.
 - Có tệp nhiễm thì cả bài bị từ chối, tệp bị xóa, và Gemini không được gọi.
+- Các danh sách khác nhau theo từng người (`Followed`, `Own`, `Saved`, `Author`, `Search`) dùng chung `GET /api/Article/list/{kind}` và không qua cache. Tìm kiếm dùng `LIKE`, đủ cho hiện tại.
+- Ai được xem bài nào chỉ được quyết định trong [ArticleVisibility.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleVisibility.cs). Bảng tin chung chỉ có bài của tài khoản công khai.
+
+**Báo cáo, khiếu nại và quyết định.** Code: [Features/Moderation](../../SocialBackEnd/Application/Features/Moderation/)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    [*] --> PendingReview: đăng bài
+    Draft --> PendingReview: đăng bài
+    PendingReview --> Published: AI hoặc người duyệt
+    PendingReview --> RemovedByModerator: AI hoặc người gỡ
+    Published --> PendingReview: tác giả sửa
+    Published --> RemovedByModerator: người gỡ
+    Published --> Locked: người khóa
+    Locked --> Published: người mở khóa
+    Locked --> RemovedByModerator: người gỡ
+    RemovedByModerator --> PendingReview: tác giả sửa, chỉ khi AI gỡ
+    RemovedByModerator --> Published: người khôi phục
+```
+
+- Người đọc gửi `report`, tác giả gửi `appeal`; cả hai vào chung một hàng đợi, cũ nhất trước.
+- Quyết định gửi kèm phiên bản người kiểm duyệt đã đọc. Nội dung đổi trong lúc đó thì trả 409.
+- Không ai được tự kiểm duyệt nội dung của mình. Bình luận dùng cùng bộ luật.
+- Vì sao như vậy: [bài 19](../discussion/refactor-design-patterns.vi.md#bài-19).
 
 ### 5.4 Bình luận
 
@@ -250,7 +281,7 @@ Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết đị
 
 Code: [Features/Notifications](../../SocialBackEnd/Application/Features/Notifications/)
 
-`NotificationSender` là đường duy nhất tạo thông báo: ghi MySQL trước, đẩy SignalR sau. Người đang offline vẫn thấy khi quay lại. Trước khi ghi, nó bỏ qua người đã được báo về cùng một việc.
+`NotificationSender` là đường duy nhất tạo thông báo: ghi MySQL trước, đẩy SignalR sau. Người đang offline vẫn thấy khi quay lại. Trước khi ghi, nó bỏ qua người đã được báo về cùng một việc. Lần đầu tải 50 thông báo; cũ hơn thì gọi `GetOlderNotifications(beforeId)` trên hub.
 
 ### 5.6 Chat
 
@@ -320,7 +351,7 @@ Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanne
 | Cuộc gọi, online, giới hạn chat | Được | Redis |
 | Outbox relay | Được | Mỗi lúc một server, giữ quyền trong Redis |
 | Kafka consumer | Được, tối đa bằng số partition | Consumer group |
-| Giới hạn REST | Mỗi server đếm riêng: N server cho phép gấp N lần | Chấp nhận |
+| Giới hạn REST | Mỗi server đếm riêng: N server cho phép gấp N lần. Sau proxy phải khai báo `ReverseProxy:Known` | Chấp nhận |
 
 Phần này mới được kiểm chứng bằng test với Redis thật, chưa chạy thử hai backend cạnh nhau.
 
@@ -333,7 +364,8 @@ Phần này mới được kiểm chứng bằng test với Redis thật, chưa 
 | Log báo use case quá 500 ms | Xem câu truy vấn của đúng use case đó trước |
 | Làn Background hoặc MassEmail tồn đọng ngày càng nhiều | Tăng partition và số server |
 | ClamAV hoặc Gemini hay ngừng lâu và dead-letter đầy bài chờ duyệt | Cho adapter của chúng ném `ServiceUnavailableException`, sau khi tách làn riêng |
-| Tác giả có nhiều hơn 20 bài và cần xem bài cũ trong hồ sơ | Thêm phân trang bài viết cho hồ sơ |
+| Tìm bài viết chậm, hoặc cần tìm không dấu | Chép bài viết vào Elasticsearch như tin chat |
+| Cần biểu đồ độ trễ theo thời gian | Xuất số liệu của các làn cho Prometheus |
 | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key Redis |
 | MySQL quá tải vì đọc | Thêm read replica cho `IArticleReadStore` |
 | Hai nhóm cùng sửa một project và cản nhau | Tách project theo chức năng |

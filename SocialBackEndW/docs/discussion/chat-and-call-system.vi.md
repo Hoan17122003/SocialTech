@@ -492,7 +492,6 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 |---|---|---|
 | Mọi cuộc gọi nằm chung một key Redis | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key. Khi chạy từ 2 backend, load balancer cần sticky session cho SignalR |
 | Redis ngừng thì không gửi được tin và mất realtime | Khi cần độ sẵn sàng cao | Redis Sentinel hoặc Cluster |
-| Không có cảnh báo khi `socialtech.dead-letter` có tin (gửi lại bằng `POST api/DeadLetter/replay`) | Khi vận hành thật | Cảnh báo theo số tin trong topic |
 | Backend khởi động lại thì mất trạng thái cuộc gọi đang diễn ra | Khi triển khai thường xuyên | Như trên |
 | Người bị xóa khỏi nhóm giữa cuộc gọi vẫn ở trong phòng tới khi tắt máy | Khi cần kiểm duyệt chặt | Gọi API `RemoveParticipant` của LiveKit |
 | Không có TURN | Khi người dùng ở mạng công ty chặn UDP và cổng 7881 | Bật TURN/TLS của LiveKit ở cổng 443 |

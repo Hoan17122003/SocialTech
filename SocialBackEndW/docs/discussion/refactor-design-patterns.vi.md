@@ -1,9 +1,9 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 18 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 20 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
-2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 và 18 từ các commit sau đó).
+2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 đến 20 từ các commit sau đó).
 3. **Suy nghĩ**: vì sao đi tới cách sửa này, đã cân nhắc hướng nào khác.
 4. **Sau**: code đang chạy, kèm link file.
 5. **Đánh đổi**: cái giá phải trả, và khi nào không nên làm vậy.
@@ -32,6 +32,8 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [16](#bài-16) | Quarantine, fail closed | Tệp tải lên có thể chứa virus |
 | [17](#bài-17) | Single-flight, ràng buộc ở database | Hai việc cùng lúc phá hỏng nhau |
 | [18](#bài-18) | Object Pool, chỉ nạp thứ cần dùng | Hệ thống làm lại việc đã làm |
+| [19](#bài-19) | Rich domain model, một nơi quyết định quyền xem | Luật rải rác, AI từ chối là hết cách |
+| [20](#bài-20) | Health check, cảnh báo, thu hồi token | Việc nền hỏng mà không ai biết |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -1138,6 +1140,147 @@ Cùng một lỗi phải vá ở nhiều nơi thì chỗ sửa đúng thường 
 
 ---
 
+<a id="bài-19"></a>
+
+## Bài 19. Luật nằm trong entity, quyền xem nằm ở một nơi
+
+**Vấn đề.** AI từ chối nhầm một bài thì tác giả hết đường: không sửa, không khiếu nại được, và không ai duyệt lại. Muốn thêm kiểm duyệt bởi người, ta phải trả lời hai câu hỏi ở rất nhiều chỗ:
+
+- Bài đang ở trạng thái này thì **ai được làm gì**?
+- Người này có **được thấy** bài đó không? Câu này khó hơn từ khi có tài khoản riêng tư.
+
+**Trước.** Handler tự kiểm tra quyền, tự so sánh và gán từng cột (trích `UpdateArticle.cs`):
+
+```csharp
+if (article.AuthorId != command.UserId) throw new ForbiddenException("...");
+var title = request.Title ?? article.Title;
+var body = request.Content ?? article.Body;
+var needsReview = article.RequestStatus(..., contentChanged: title != article.Title || body != article.Body || added.Count > 0);
+article.Title = title;
+article.Body = body;
+article.UpdatedAtUtc = DateTime.UtcNow;
+```
+
+Handler thứ hai cần sửa bài sẽ phải chép lại đoạn này, và chỉ cần quên dòng `contentChanged` là có bài lên trang mà không qua kiểm duyệt.
+
+**Suy nghĩ.** Handler nên trả lời "làm theo thứ tự nào": đọc, tải tệp, lưu, gửi sự kiện. Entity nên trả lời "có được phép không, và kết quả là gì". Dấu hiệu nhận biết: câu `if` nào **vẫn đúng khi đổi MySQL sang database khác** thì thuộc về entity.
+
+**Sau** ([UpdateArticle.cs](../../SocialBackEnd/Application/Features/Articles/Commands/UpdateArticle.cs), [Post.cs](../../SocialBackEnd/Domain/Entities/Post.cs)):
+
+```csharp
+article.EnsureAuthor(command.UserId);
+var needsReview = article.Edit(request.Title, request.Content, added.Count > 0, request.Status);
+```
+
+Quyết định của người kiểm duyệt là một bảng chuyển trạng thái, đọc được như bảng yêu cầu:
+
+```csharp
+public PostStatus Decide(ModerationAction action) => (action, Status) switch
+{
+    (ModerationAction.Keep, _) => Status,
+    (ModerationAction.Remove, not (PostStatus.Draft or PostStatus.RemovedByModerator)) => PostStatus.RemovedByModerator,
+    (ModerationAction.Restore, PostStatus.RemovedByModerator or PostStatus.Locked or PostStatus.PendingReview) => PostStatus.Published,
+    (ModerationAction.Lock, PostStatus.Published) => PostStatus.Locked,
+    _ => throw new ConflicException("...")
+};
+```
+
+### Ai gỡ bài quyết định đường quay lại
+
+| Bài bị gỡ bởi | Tác giả sửa rồi gửi lại | Tác giả khiếu nại |
+|---|---|---|
+| AI | Được, nhưng nội dung phải thật sự khác | Được |
+| Người kiểm duyệt | Không, trả 403 | Được |
+
+Vì sao phải khác nội dung? Nếu không, cùng một đoạn văn có thể gửi cho AI nhiều lần tới khi lọt. Vì sao người gỡ thì không cho sửa? Vì sửa xong bài lại đi qua AI, tức là **máy lật quyết định của người**.
+
+### Quyết định về đúng bản mình đã đọc
+
+Người kiểm duyệt mở bài lúc 9:00, tác giả sửa lúc 9:01, nút "Khôi phục" được bấm lúc 9:02. Nếu cứ thế lưu, bản 9:01 lên trang mà chưa ai đọc. Vì vậy request gửi kèm `seenUpdatedAtUtc`, và câu `UPDATE` chỉ chạy khi giá trị đó chưa đổi. Lệch thì trả 409. Đây lại là optimistic locking của [bài 13](#bài-13), nhưng lần này "phiên bản" đi vòng qua màn hình của người dùng.
+
+### Quyền xem: một hàm cho mọi câu truy vấn
+
+Bài viết được đọc từ rất nhiều đường: chi tiết, bảng tin, tìm kiếm, đã lưu, bình luận, cảm xúc, nhóm SignalR. Tài khoản riêng tư chỉ cần hở **một** đường là vô nghĩa. Vì vậy điều kiện nằm đúng một chỗ ([ArticleVisibility.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleVisibility.cs)):
+
+```csharp
+public static IQueryable<Post> VisibleTo(this IQueryable<Post> posts, int viewerId)
+    => posts.Where(x => x.AuthorId == viewerId
+        || ((x.Status == PostStatus.Published || x.Status == PostStatus.Locked)
+            && (!x.Author.IsPrivateAccount || x.Author.Followers.Any(follow => follow.FollowerId == viewerId))));
+```
+
+Nó trả về `IQueryable`, nên EF ghép vào câu SQL. Lọc sau khi tải về sẽ làm trang 10 bài chỉ còn 3.
+
+Người không được xem nhận **404**, không phải 403. 403 cũng là một câu trả lời: nó xác nhận bài đó có tồn tại.
+
+**Đánh đổi.**
+
+- Entity vẫn có setter công khai, nên trình biên dịch chưa cấm được việc gán `Status` trực tiếp. Đóng setter phải sửa nhiều file và test, nên mình làm dần khi chạm tới.
+- `VisibleTo` nằm ở Infrastructure vì nó là biểu thức cho EF. Luật xem bài vì thế không nằm cùng chỗ với các luật khác.
+- Bài của tài khoản riêng tư không nằm trong bảng tin chung, vì bảng tin đó dùng chung một cache. Chúng nằm ở danh sách "Đang theo dõi".
+
+**Keyword:** rich domain model, anemic domain model, state transition table, optimistic concurrency, query object, 404 vs 403
+
+---
+
+<a id="bài-20"></a>
+
+## Bài 20. Biết hệ thống hỏng trước khi người dùng báo
+
+**Vấn đề.** Hệ thống có nhiều phần chạy nền, và phần nền hỏng thì **không ai thấy màn hình lỗi**: bài cứ "đang kiểm duyệt", email không tới. Trước đây chỉ biết khi có người vào xem topic Kafka.
+
+**Suy nghĩ.** Có ba câu hỏi khác nhau, đừng trả lời bằng một công cụ:
+
+| Câu hỏi | Ai hỏi | Trả lời ở |
+|---|---|---|
+| Tiến trình này còn sống không? | Docker, Kubernetes | `/health/live` |
+| Nó có phục vụ được không? | Load balancer | `/health/ready` |
+| Việc nền có chậm hay kẹt không? | Người vận hành | `GET api/DeadLetter/status` và thông báo cho admin |
+
+### Sống và sẵn sàng là hai chuyện
+
+`/health/live` không gọi tới server nào khác. Nếu nó kiểm tra MySQL, thì khi MySQL hỏng, Kubernetes sẽ khởi động lại **mọi** backend. Việc đó không chữa được MySQL, chỉ gây thêm sự cố.
+
+`/health/ready` hỏi từng server ([HealthCheckExtensions.cs](../../SocialBackEnd/Infrastructure/Monitoring/HealthCheckExtensions.cs)). Elasticsearch hỏng thì chỉ mất tìm kiếm chat, nên trạng thái là `Degraded` và vẫn trả 200. Địa chỉ này mở cho mọi người, nên chỉ nêu tên và trạng thái; nguyên nhân nằm trong log.
+
+### Đo độ trễ, không chỉ đếm số tin
+
+"Tồn 500 tin" có thể là bình thường. "Tin vừa xử lý đã chờ 2 phút" thì ai cũng hiểu. Vì vậy mỗi làn có cả hai số ([KafkaEventMonitor.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventMonitor.cs)). Đo theo từng làn thì nhìn vào là biết phần nào hỏng, đúng với cách chia Bulkhead ở [bài 9](#bài-9).
+
+### Cảnh báo một lần, không phải mỗi phút
+
+[DeadLetterWatcher.cs](../../SocialBackEnd/Infrastructure/Monitoring/DeadLetterWatcher.cs) đếm mỗi phút, nhưng chỉ nhắc admin **mỗi giờ một lần**, và nhiều server chỉ gửi chung một thông báo:
+
+```csharp
+// Shared by all servers, so admins get one message and not one per server.
+if (await guard.ClaimAsync("dead-letter:alert", "1", RemindAfter) is not null) return;
+```
+
+Cảnh báo quá nhiều thì người ta sẽ tắt nó đi, và như vậy còn tệ hơn không có.
+
+### Thu hồi token mà không cần danh sách token
+
+Đổi mật khẩu xong, thiết bị bị mất vẫn dùng được tới 120 phút, vì JWT tự chứng minh nó hợp lệ. Có hai cách chữa:
+
+- Lưu mọi token đã phát để xóa từng cái: phải ghi và dọn một danh sách lớn.
+- Lưu **một mốc giờ** cho mỗi người: token phát trước mốc này không còn giá trị.
+
+Mình chọn cách hai ([AccessRevoker.cs](../../SocialBackEnd/Application/Features/Auth/AccessRevoker.cs)). Key trong Redis tự hết hạn khi mọi token cũ cũng đã hết hạn, nên không cần dọn. Thiết bị còn phiên mở sẽ tự xin token mới; thiết bị khác bị đăng xuất ngay.
+
+### Chỉ tin proxy mình biết
+
+Sau proxy, mọi request có cùng một IP, nên mọi khách chưa đăng nhập dùng chung một giới hạn. Header `X-Forwarded-For` chứa IP thật, nhưng **ai cũng tự ghi được header này**. Nếu tin tất cả, kẻ dò mật khẩu chỉ cần đổi header là có giới hạn mới. Vì vậy `ReverseProxy:Known` mặc định trống, và chỉ địa chỉ có trong danh sách mới được tin ([ProxyExtensions.cs](../../SocialBackEnd/Presentation/Extensions/ProxyExtensions.cs)).
+
+**Đánh đổi.**
+
+- Mỗi request có đăng nhập đọc thêm một key Redis.
+- Số liệu các làn nằm trong bộ nhớ của từng server và mất khi khởi động lại. Khi cần biểu đồ theo thời gian thì nên dùng Prometheus.
+- Kết nối SignalR đang mở của thiết bị khác vẫn sống tới khi nó ngắt, vì token chỉ được kiểm tra lúc kết nối.
+
+**Keyword:** liveness, readiness, graceful degradation, consumer lag, alert fatigue, token revocation, trusted proxy
+
+---
+
 ## Các pattern có sẵn trong dự án, nên đọc thêm
 
 | Pattern | Ở đâu | Ý chính |
@@ -1156,6 +1299,8 @@ Cùng một lỗi phải vá ở nhiều nơi thì chỗ sửa đúng thường 
 4. Đổi thứ tự `UseRateLimiter` và `UseAuthentication` thì hai người cùng công ty bị ảnh hưởng ra sao? (Bài 14.)
 5. Cache cả `isPermissionEdit` thì lỗi gì xảy ra? (Bài 12.)
 6. Vì sao `FindVirusAsync` ném exception khi ClamAV không trả lời, thay vì trả `null`? (Bài 16.)
+7. Người kiểm duyệt bấm "Khôi phục" sau khi tác giả vừa sửa bài. Vì sao phải trả 409? (Bài 19.)
+8. Vì sao `/health/live` không được kiểm tra MySQL? (Bài 20.)
 
 ## Thêm một use case mới, từng bước
 
