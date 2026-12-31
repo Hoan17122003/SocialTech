@@ -1,6 +1,6 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 21 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 22 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
 2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 đến 20 từ các commit sau đó).
@@ -35,6 +35,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [19](#bài-19) | Rich domain model, một nơi quyết định quyền xem | Luật rải rác, AI từ chối là hết cách |
 | [20](#bài-20) | Health check, cảnh báo, thu hồi token | Việc nền hỏng mà không ai biết |
 | [21](#bài-21) | Open/closed, invariant trong entity | Thêm chức năng mà ít sửa code cũ |
+| [22](#bài-22) | State machine, optimistic concurrency | Dữ liệu kín rò ra bằng nhiều đường |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -1326,9 +1327,94 @@ Vì sao rời mà không xóa dòng? Nếu xóa, người bị cấm chỉ cần
 **Đánh đổi.**
 
 - Số thành viên được đếm mỗi lần đọc, không lưu sẵn. Luôn đúng, nhưng chậm dần khi có cộng đồng rất đông. Lúc đó mới nên lưu sẵn.
-- Chỉ có cộng đồng công khai. Cộng đồng kín cần thêm điều kiện trong `VisibleTo`, và làm nửa vời ở đó là lộ bài.
+- Bản đầu chỉ có cộng đồng công khai, vì làm cộng đồng kín nửa vời là lộ bài. [Bài 22](#bài-22) làm phần đó.
 
 **Keyword:** open/closed principle, invariant, soft delete, unique constraint, denormalization
+
+---
+
+<a id="bài-22"></a>
+
+## Bài 22. Cộng đồng kín: một điều kiện, nhiều lối rò
+
+**Vấn đề.** "Chỉ thành viên đọc được bài" nghe như một điều kiện `if`. Nhưng một bài viết đi ra ngoài bằng nhiều đường. Trước khi viết code, hãy liệt kê hết:
+
+| Đường ra | Chặn ở đâu |
+|---|---|
+| Danh sách, chi tiết, tìm kiếm, hồ sơ, bình luận, cảm xúc | `VisibleTo(viewerId)`, một chỗ cho tất cả |
+| Bảng tin chung | Bộ lọc riêng, vì danh sách này được cache chung cho mọi người nên không biết ai đang xem |
+| Thông báo và email cho follower | Bộ lọc riêng, vì follower của tác giả chưa chắc là thành viên |
+| Thông báo "có người trả lời bạn" | Hỏi `IsVisibleAsync` trước khi gửi, vì người nhận có thể đã rời |
+| Chuyển kín thành công khai | Entity từ chối |
+| Xóa cộng đồng | Bài được ẩn **trước khi** bỏ `CommunityId` |
+
+Hai dòng cuối dễ quên nhất: không ai "đọc" bài cả, nhưng dữ liệu đổi trạng thái và bài thành công khai.
+
+### 22.1. Thêm vào một chỗ, mọi nơi cùng đúng
+
+**Trước** ([ArticleVisibility.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleVisibility.cs)):
+
+```csharp
+x.AuthorId == viewerId
+|| (đã đăng && (tác giả công khai || viewer là follower))
+```
+
+**Sau:**
+
+```csharp
+x.AuthorId == viewerId
+|| (đã đăng && (tác giả công khai || viewer là follower)
+    && (không thuộc cộng đồng || cộng đồng không kín || viewer là thành viên))
+```
+
+Hồ sơ, lưu bài, cảm xúc và báo cáo không sửa dòng nào. Đây là lợi ích của việc gom luật "ai đọc được gì" về một nơi từ trước.
+
+### 22.2. Máy trạng thái trong entity
+
+Tư cách thành viên có bốn trạng thái. Để rải `if` trong handler thì sớm muộn sẽ có một chuyển đổi sai lọt qua. [CommunityMembership.cs](../../SocialBackEnd/Domain/Entities/CommunityMembership.cs) ghi ra các chuyển đổi hợp lệ, còn lại đều bị từ chối:
+
+```csharp
+Status = (decision, Status) switch
+{
+    (MemberDecision.Accept, PendingApproval) => Active,
+    (MemberDecision.Decline, PendingApproval) => Left,
+    (MemberDecision.Ban, _) => Banned,
+    (MemberDecision.Unban, Banned) => Left,
+    _ => throw new ConflicException("...")
+};
+```
+
+### 22.3. Rời đúng lúc bị cấm
+
+Hai request chạy cùng lúc:
+
+1. Bình bấm "Rời": server đọc trạng thái `Active`.
+2. Người tạo bấm "Cấm": server ghi `Banned`.
+3. Request của Bình ghi `Left`, đè lên `Banned`. Bình vào lại được.
+
+**Trước:** `builder.Property(x => x.Status).HasConversion<int>()`
+
+**Sau:** thêm `.IsConcurrencyToken()`. EF Core tự thêm trạng thái đã đọc vào điều kiện:
+
+```sql
+UPDATE CommunityMemberships SET Status = 4 WHERE Id = 7 AND Status = 2
+```
+
+Không có dòng nào khớp thì EF ném `DbUpdateConcurrencyException`, và repository đổi thành lỗi 409. Không cần khóa, không cần thêm cột.
+
+### 22.4. Test xanh trên SQLite, hỏng trên MySQL
+
+Bản đầu của chức năng xóa ẩn bài bằng một câu `ExecuteUpdate` có điều kiện trên bảng cộng đồng. Test trên SQLite xanh, nhưng MySQL báo lỗi cú pháp: thư viện nối MySQL không dịch được `UPDATE` có join. Cách sửa là hỏi "có kín không" bằng một câu riêng, sau khi đã khóa dòng cộng đồng trong cùng transaction.
+
+Bài học: database trong bộ nhớ giúp test nhanh, nhưng không thay được một lần chạy trên database thật trước khi giao.
+
+**Đánh đổi.**
+
+- Mỗi câu đọc bài có thêm một join tới cộng đồng và một `EXISTS` tới bảng thành viên. Cả hai đi qua index có sẵn.
+- Xóa cộng đồng giữ lại bài, nên người tạo không dọn được bài của người khác. Ngược lại, không ai mất bài vì quyết định của người khác.
+- Hai người cùng thao tác thì người sau nhận lỗi 409 và phải tải lại, thay vì hệ thống tự đoán ý.
+
+**Keyword:** state machine, optimistic concurrency, compare-and-swap, information leak, fail closed
 
 ---
 
