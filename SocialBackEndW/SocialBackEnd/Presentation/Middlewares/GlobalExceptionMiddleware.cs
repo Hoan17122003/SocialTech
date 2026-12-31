@@ -78,6 +78,10 @@ public sealed class GlobalExceptionMiddleware
             ArgumentException argumentException => (
                 HttpStatusCode.BadRequest,
                 ApiResponse<object>.Fail(argumentException.Message)),
+            // Its message names our servers, so it stays in the log.
+            ServiceUnavailableException => (
+                HttpStatusCode.ServiceUnavailable,
+                ApiResponse<object>.Fail("Chức năng này đang tạm gián đoạn. Vui lòng thử lại sau.")),
             AppException appException => (
                 HttpStatusCode.BadRequest,
                 ApiResponse<object>.Fail(appException.Message)),

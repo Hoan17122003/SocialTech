@@ -63,6 +63,7 @@ public static class ServiceDependencyInjection
         services.AddScoped<IEmailNotificationService, NotificationService>();
         services.AddSingleton<INotificationRealtime, SignalRNotificationRealtime>();
         services.AddSingleton<IApplicationEventPublisher, KafkaEventPublisher>();
+        services.AddSingleton<IDeadLetterReplay, KafkaDeadLetterReplay>();
         // Registered by hand: AddHostedService keeps only one instance per class.
         foreach (var lane in Enum.GetValues<KafkaLane>())
             services.AddSingleton<IHostedService>(sp => ActivatorUtilities.CreateInstance<KafkaEventConsumer>(sp, lane));

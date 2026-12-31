@@ -6,6 +6,7 @@ using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Chat.EventHandlers;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Events;
+using SocialBackEnd.Common.Exceptions;
 
 namespace SocialBackEnd.Infrastructure.Kafka;
 
@@ -23,6 +24,9 @@ public sealed class KafkaEventConsumer : BackgroundService
 
     /// <summary>Wait before the second attempt; later attempts wait longer.</summary>
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Wait while a server is down. Must stay far below the 5 minutes after which Kafka drops a silent consumer.</summary>
+    public TimeSpan UnavailableDelay { get; init; } = TimeSpan.FromSeconds(10);
 
     public KafkaEventConsumer(
         IServiceScopeFactory serviceScopeFactory,
@@ -192,7 +196,19 @@ public sealed class KafkaEventConsumer : BackgroundService
                 }
 
                 // Commit marks every earlier offset as done too, so a failed record must be parked before moving on.
-                ProcessAsync(result, stoppingToken).GetAwaiter().GetResult();
+                try
+                {
+                    ProcessAsync(result, stoppingToken).GetAwaiter().GetResult();
+                }
+                catch (ServiceUnavailableException ex)
+                {
+                    // Kafka keeps the backlog. Reading the record again, instead of looping here, tells Kafka we are alive.
+                    _logger.LogWarning(ex, "Lane {Lane} waits at {Position}: a server it needs is down.", _lane, result.TopicPartitionOffset);
+                    Task.Delay(UnavailableDelay, stoppingToken).GetAwaiter().GetResult();
+                    consumer.Seek(result.TopicPartitionOffset);
+                    continue;
+                }
+
                 consumer.Commit(result);
             }
             catch (OperationCanceledException)
@@ -252,6 +268,7 @@ public sealed class KafkaEventConsumer : BackgroundService
     /// so the caller can commit its offset without losing it.
     /// </summary>
     /// <returns>How many times the handler ran.</returns>
+    /// <exception cref="ServiceUnavailableException">A server is down; the record must be read again later.</exception>
     /// <exception cref="OperationCanceledException">The app is stopping; Kafka delivers the record again.</exception>
     public async Task<int> ProcessAsync(ConsumeResult<string, string> record, CancellationToken cancellationToken)
     {
@@ -267,7 +284,7 @@ public sealed class KafkaEventConsumer : BackgroundService
                 await HandleMessageAsync(envelope, cancellationToken);
                 return attempt;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (ex is not ServiceUnavailableException && !cancellationToken.IsCancellationRequested)
             {
                 if (isReadable && attempt < MaxAttempts)
                 {

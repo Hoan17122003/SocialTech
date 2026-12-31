@@ -6,7 +6,7 @@ namespace SocialBackEnd.Application.Features.Chat.EventHandlers;
 
 /// <summary>
 /// Copies a message change to the search index. Runs in its own Kafka lane, so a slow search server delays nothing else.
-/// A failure is thrown: the consumer tries again and then keeps the record in the dead-letter topic.
+/// A failure is thrown: the lane waits while the server is down, and parks a message the server refuses.
 /// </summary>
 public sealed class IndexChatMessage(IChatSearchIndex searchIndex) : IntegrationEventHandler<ChatMessageSentIntegrationEvent>
 {

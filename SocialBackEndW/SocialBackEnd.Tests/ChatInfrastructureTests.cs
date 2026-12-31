@@ -19,6 +19,7 @@ using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Infrastructure.chat;
 using SocialBackEnd.Infrastructure.Kafka;
 using SocialBackEnd.Presentation.Controllers;
+using SocialBackEnd.Presentation.Middlewares;
 
 namespace SocialBackEnd.Tests;
 
@@ -65,6 +66,64 @@ public sealed class ChatInfrastructureTests
         queue.Enqueue(ChatMessageSentIntegrationEvent.From(ChatMessage.Create(Guid.NewGuid(), 1, "hi")));
         await processed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await worker.StopAsync(default);
+    }
+
+    /// <summary>With Kafka and search both down, previews go on; the messages are indexed once search is back.</summary>
+    [Fact]
+    public async Task Search_outage_does_not_delay_previews_in_process()
+    {
+        var publisher = Substitute.For<IApplicationEventPublisher>();
+        publisher.PublishAsync(Arg.Any<ChatMessageSentIntegrationEvent>(), default!, default).ReturnsForAnyArgs(Task.FromException(new TimeoutException()));
+        var (previews, indexed, searchIsDown) = (0, 0, true);
+        var (allPreviews, allIndexed) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var conversations = Substitute.For<IChatConversationRepository>();
+        conversations.UpdateLastMessageIfNewerAsync(default, default!, default, default, default)
+            .ReturnsForAnyArgs(_ => { if (++previews == 3) allPreviews.TrySetResult(); return true; });
+        var search = Substitute.For<IChatSearchIndex>();
+        search.IndexAsync(default!, default, default).ReturnsForAnyArgs(_ =>
+        {
+            if (Volatile.Read(ref searchIsDown)) return Task.FromException(new ServiceUnavailableException("down"));
+            if (++indexed == 3) allIndexed.TrySetResult();
+            return Task.CompletedTask;
+        });
+        await using var services = new ServiceCollection()
+            .AddLogging().AddSingleton(conversations).AddSingleton(search).AddUseCases(typeof(Program).Assembly).BuildServiceProvider();
+        var queue = new ChatMessageSideEffectQueue();
+        using var worker = new ChatMessageSideEffectWorker(queue, services.GetRequiredService<IServiceScopeFactory>(), publisher,
+            Substitute.For<ICassandraSessionProvider>(), NullLogger<ChatMessageSideEffectWorker>.Instance) { IndexRetryDelay = TimeSpan.FromMilliseconds(20) };
+
+        await worker.StartAsync(default);
+        for (var i = 0; i < 3; i++) queue.Enqueue(ChatMessageSentIntegrationEvent.From(ChatMessage.Create(Guid.NewGuid(), 1, "hi")));
+        await allPreviews.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, indexed);
+        Volatile.Write(ref searchIsDown, false);
+        await allIndexed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await worker.StopAsync(default);
+    }
+
+    /// <summary>A server that is down is no fault of the record: it is neither parked nor counted as handled.</summary>
+    [Fact]
+    public async Task Consumer_keeps_records_while_a_server_is_down()
+    {
+        var search = Substitute.For<IChatSearchIndex>();
+        search.IndexAsync(default!, default, default).ReturnsForAnyArgs(Task.FromException(new ServiceUnavailableException("down")));
+        var (consumer, publisher, _) = CreateConsumer(failures: 0, KafkaLane.ChatSearch, search);
+
+        await Assert.ThrowsAsync<ServiceUnavailableException>(() => consumer.ProcessAsync(ChatRecord(), default));
+        Assert.Empty(publisher.ReceivedCalls());
+    }
+
+    /// <summary>The client learns that it may try later, but not which server is down.</summary>
+    [Fact]
+    public async Task Outage_is_reported_without_details()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        await new GlobalExceptionMiddleware(_ => throw new ServiceUnavailableException("http://internal:9200"), NullLogger<GlobalExceptionMiddleware>.Instance).InvokeAsync(context);
+        context.Response.Body.Position = 0;
+
+        Assert.Equal(503, context.Response.StatusCode);
+        Assert.DoesNotContain("internal", await new StreamReader(context.Response.Body).ReadToEndAsync());
     }
 
     /// <summary>The nickname request passes MVC validation; it used to throw because of a string rule on a Guid.</summary>

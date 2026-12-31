@@ -3,6 +3,7 @@ using Elasticsearch.Net;
 using Nest;
 using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Common.Events;
+using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Domain.Enums;
 
 namespace SocialBackEnd.Infrastructure.Elasticsearch;
@@ -39,8 +40,11 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
 
         var response = await _client.BulkAsync(bulk, cancellationToken);
         var failure = response.ItemsWithErrors.FirstOrDefault(item => item.Status != 409);
-        if (!response.ApiCall.Success || failure is not null)
-            throw new InvalidOperationException(failure?.Error?.Reason ?? response.OriginalException?.Message ?? "Elasticsearch indexing failed.");
+        // Refused for a full disk (403, 429) or an internal error: the same document works later. Other codes blame the document.
+        if (!response.ApiCall.Success || failure is { Status: 403 or 429 or >= 500 })
+            throw new ServiceUnavailableException(failure?.Error?.Reason ?? response.OriginalException?.Message ?? "Elasticsearch is not available.");
+        if (failure is not null)
+            throw new InvalidOperationException(failure.Error?.Reason ?? "Elasticsearch refused the document.");
     }
 
     /// <inheritdoc />
@@ -68,7 +72,7 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
                 .Fields(f => f.Field(x => x.Content).NumberOfFragments(0))), cancellationToken);
 
         if (!response.IsValid)
-            throw new InvalidOperationException(response.OriginalException?.Message ?? "Elasticsearch search failed.");
+            throw new ServiceUnavailableException(response.OriginalException?.Message ?? "Elasticsearch search failed.");
 
         return new ChatSearchPage(response.Total, response.Hits.Select(hit => new ChatSearchHit(
             Guid.Parse(hit.Source.Id),
@@ -100,7 +104,7 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
             .Map<ChatMessageElasitcsearch>(m => m.AutoMap()), cancellationToken);
 
         if (!response.IsValid && response.ServerError?.Error?.Type != "resource_already_exists_exception")
-            throw new InvalidOperationException(response.OriginalException?.Message ?? "Elasticsearch index could not be created.");
+            throw new ServiceUnavailableException(response.OriginalException?.Message ?? "Elasticsearch index could not be created.");
         _indexReady = true;
     }
 }
