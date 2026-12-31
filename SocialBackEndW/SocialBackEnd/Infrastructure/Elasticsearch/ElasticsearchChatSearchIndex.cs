@@ -48,6 +48,24 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
     }
 
     /// <inheritdoc />
+    public async Task DeleteConversationAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+    {
+        await EnsureIndexAsync(cancellationToken);
+        // Only searchable documents are found, so the newest ones have to become searchable first.
+        var refreshed = await _client.Indices.RefreshAsync(IndexName, ct: cancellationToken);
+        var response = refreshed.IsValid
+            ? await _client.DeleteByQueryAsync<ChatMessageElasitcsearch>(d => d
+                .Index(IndexName)
+                .Query(q => q.Term(t => t.Field(x => x.ConversationId).Value(conversationKey)))
+                .Conflicts(Conflicts.Proceed)
+                // A long conversation takes longer than the request timeout.
+                .WaitForCompletion(false), cancellationToken)
+            : null;
+        if (response is not { IsValid: true })
+            throw new ServiceUnavailableException((response?.OriginalException ?? refreshed.OriginalException)?.Message ?? "Elasticsearch is not available.");
+    }
+
+    /// <inheritdoc />
     public async Task<ChatSearchPage> SearchAsync(Guid conversationKey, string query, int take, CancellationToken cancellationToken = default)
     {
         await EnsureIndexAsync(cancellationToken);

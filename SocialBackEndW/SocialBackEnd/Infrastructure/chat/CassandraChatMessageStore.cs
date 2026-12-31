@@ -108,6 +108,23 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
             cancellationToken, message.AttachmentKeys, message.ConversationKey, message.SentAtUtc, message.MessageId);
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetAttachmentKeysAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+    {
+        // The driver loads further pages while this loop runs, so a long conversation is never in memory as a whole.
+        var rows = await ExecuteAsync(
+            "SELECT attachment_keys FROM chat_messages_by_conversation WHERE conversation_key = ?", cancellationToken, conversationKey);
+        return rows.SelectMany(row => row.GetValue<IEnumerable<string>?>("attachment_keys") ?? []).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task DeleteConversationAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+    {
+        // A conversation is one partition in both tables, so each delete is a single cheap marker.
+        await ExecuteAsync("DELETE FROM chat_message_reactions WHERE conversation_key = ?", cancellationToken, conversationKey);
+        await ExecuteAsync("DELETE FROM chat_messages_by_conversation WHERE conversation_key = ?", cancellationToken, conversationKey);
+    }
+
+    /// <inheritdoc />
     public async Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default)
     {
         // sender_user_id is not indexed, so the reader's own rows are filtered here instead of with ALLOW FILTERING.

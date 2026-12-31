@@ -251,7 +251,8 @@ public sealed class KafkaEventConsumer : BackgroundService
     };
 
     /// <summary>Every handler runs in exactly one of the lanes that read its event.</summary>
-    public static bool Handles(KafkaLane lane, Type handler) => (lane == KafkaLane.ChatSearch) == (handler == typeof(IndexChatMessage));
+    public static bool Handles(KafkaLane lane, Type handler) 
+        => (lane == KafkaLane.ChatSearch) == (handler == typeof(IndexChatMessage) || handler == typeof(RemoveChatFromSearch));
 
     // Account mail shares the group of the fast lane, which read this topic before: a new group would start at the
     // oldest record and send every stored welcome and password mail again.
@@ -327,10 +328,9 @@ public sealed class KafkaEventConsumer : BackgroundService
     {
         // Tạo scope mới cho mỗi message để lấy dependency scoped đúng vòng đời.
         using var scope = _serviceScopeFactory.CreateScope();
-        var handlers = scope.ServiceProvider.GetKeyedServices<IIntegrationEventHandler>(envelope.EventType)
-            .Where(handler => Handles(_lane, handler.GetType())).ToList();
+        var handlers = scope.ServiceProvider.GetKeyedServices<IIntegrationEventHandler>(envelope.EventType).ToList();
         if (handlers.Count == 0) _logger.LogWarning("Unsupported Kafka event type: {EventType}", envelope.EventType);
-        foreach (var handler in handlers) await handler.HandleAsync(envelope.Payload, cancellationToken);
+        foreach (var handler in handlers.Where(x => Handles(_lane, x.GetType()))) await handler.HandleAsync(envelope.Payload, cancellationToken);
     }
 }
 

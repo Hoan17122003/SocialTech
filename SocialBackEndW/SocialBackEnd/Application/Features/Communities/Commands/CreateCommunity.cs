@@ -15,6 +15,7 @@ public sealed class CreateCommunityHandler(ICommunityRepository communities) : I
     public async Task<int> HandleAsync(CreateCommunityCommand command, CancellationToken cancellationToken = default)
     {
         var community = Community.Create(command.Request.Name, command.Request.Description, command.Request.IsPrivate, command.UserId);
+        community.SetRules(command.Request.Rules ?? []);
         if (!await communities.TrySaveAsync(community, cancellationToken)) throw new ConflicException("Đã có cộng đồng với tên này.");
         return community.Id;
     }

@@ -13,10 +13,14 @@ public sealed record GetCommunityQuery(int UserId, int CommunityId);
 
 public sealed record ListMembersQuery(int UserId, int CommunityId, CommunityMemberStatus Status, Paganation Paganation);
 
-public sealed class ReadCommunitiesHandler(ICommunityRepository communities, ICommunityMembershipRepository memberships) :
+public sealed record GetCommunityRulesQuery(int CommunityId);
+
+public sealed class ReadCommunitiesHandler(
+    ICommunityRepository communities, ICommunityMembershipRepository memberships) :
     IQueryHandler<ListCommunitiesQuery, List<CommunityView>>,
     IQueryHandler<GetCommunityQuery, CommunityView>,
-    IQueryHandler<ListMembersQuery, List<DetailUserFollow>>
+    IQueryHandler<GetCommunityRulesQuery, IReadOnlyList<string>>,
+    IQueryHandler<ListMembersQuery, List<CommunityMemberView>>
 {
     /// <summary>Returns one page of communities, the user's own first.</summary>
     public Task<List<CommunityView>> HandleAsync(ListCommunitiesQuery query, CancellationToken cancellationToken = default)
@@ -27,11 +31,17 @@ public sealed class ReadCommunitiesHandler(ICommunityRepository communities, ICo
     public async Task<CommunityView> HandleAsync(GetCommunityQuery query, CancellationToken cancellationToken = default)
         => await communities.FindAsync(query.CommunityId, query.UserId, cancellationToken) ?? throw new NotFoundException("Cộng đồng không tồn tại.");
 
-    /// <summary>Returns one page of the people with this status, for the owner.</summary>
-    /// <exception cref="ForbiddenException">The user is not the owner.</exception>
-    public async Task<List<DetailUserFollow>> HandleAsync(ListMembersQuery query, CancellationToken cancellationToken = default)
+    /// <summary>Returns the rules in order. Everyone may read them, best before they join.</summary>
+    /// <exception cref="NotFoundException">There is no such community.</exception>
+    public async Task<IReadOnlyList<string>> HandleAsync(GetCommunityRulesQuery query, CancellationToken cancellationToken = default)
+        => (await communities.GetWithRulesAsync(query.CommunityId, cancellationToken) ?? throw new NotFoundException("Cộng đồng không tồn tại."))
+            .Rules.OrderBy(x => x.DisplayOrder).Select(x => x.Title).ToList();
+
+    /// <summary>Returns one page of the people with this status, for the managers.</summary>
+    /// <exception cref="ForbiddenException">The user is not a manager.</exception>
+    public async Task<List<CommunityMemberView>> HandleAsync(ListMembersQuery query, CancellationToken cancellationToken = default)
     {
-        await communities.GetOwnedAsync(query.CommunityId, query.UserId, cancellationToken);
+        await memberships.RequireRoleAsync(query.CommunityId, query.UserId, CommunityMemberRole.Moderator, cancellationToken);
         return await memberships.ListAsync(query.CommunityId, query.Status, query.Paganation, cancellationToken);
     }
 }

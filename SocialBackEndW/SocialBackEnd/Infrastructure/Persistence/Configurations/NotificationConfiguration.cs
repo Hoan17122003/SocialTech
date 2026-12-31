@@ -35,6 +35,11 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
             .HasForeignKey(x => x.PostId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        builder.HasOne(x => x.Community)
+            .WithMany()
+            .HasForeignKey(x => x.CommunityId)
+            .OnDelete(DeleteBehavior.Cascade);
+
         builder.HasOne(x => x.Comment)
             .WithMany()
             .HasForeignKey(x => x.CommentId)

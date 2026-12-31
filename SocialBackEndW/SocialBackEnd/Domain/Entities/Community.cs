@@ -8,6 +8,9 @@ namespace SocialBackEnd.Domain.Entities;
 
 public class Community : EntityBase
 {
+    public const int MaxRules = 20;
+    public const int MaxRuleLength = 150;
+
     public string Name { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -16,6 +19,7 @@ public class Community : EntityBase
     public bool IsNsfw { get; set; }
     public int MemberCount { get; set; }
     public int PostCount { get; set; }
+    // History only. Who owns it now is the membership with the role Owner.
     public int CreatedByUserId { get; set; }
     public User CreatedByUser { get; set; } = null!;
 
@@ -36,12 +40,6 @@ public class Community : EntityBase
         return community;
     }
 
-    /// <exception cref="ForbiddenException">Someone else created it.</exception>
-    public void EnsureOwner(int userId)
-    {
-        if (CreatedByUserId != userId) throw new ForbiddenException("Chỉ người tạo cộng đồng mới làm được việc này.");
-    }
-
     /// <exception cref="ValidationException">The name has no letter or digit, or a private community would become public.</exception>
     public void Edit(string name, string? description, bool isPrivate)
     {
@@ -53,6 +51,18 @@ public class Community : EntityBase
         Slug = slug;
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         if (isPrivate) Visibility = CommunityVisibility.Private;
+    }
+
+    /// <summary>Replaces all rules, which must be loaded.</summary>
+    /// <exception cref="ValidationException">There are too many rules, or one is too long.</exception>
+    public void SetRules(IEnumerable<string> rules)
+    {
+        var titles = rules.Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        if (titles.Count > MaxRules || titles.Any(x => x.Length > MaxRuleLength))
+            throw new ValidationException($"Nội quy có tối đa {MaxRules} điều, mỗi điều tối đa {MaxRuleLength} ký tự.");
+        if (Rules.OrderBy(x => x.DisplayOrder).Select(x => x.Title).SequenceEqual(titles)) return;
+        Rules.Clear();
+        foreach (var title in titles) Rules.Add(new CommunityRule { Title = title, DisplayOrder = Rules.Count });
     }
 
     /// <summary>"Lập trình .NET" becomes "lap-trinh-net", so names that look alike cannot exist side by side.</summary>

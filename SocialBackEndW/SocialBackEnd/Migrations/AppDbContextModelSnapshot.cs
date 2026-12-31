@@ -338,9 +338,11 @@ namespace SocialBackEnd.Migrations
                         .HasColumnType("datetime(6)");
 
                     b.Property<int>("Role")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
@@ -532,6 +534,9 @@ namespace SocialBackEnd.Migrations
                     b.Property<int?>("CommentId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("CommunityId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime(6)");
 
@@ -563,6 +568,8 @@ namespace SocialBackEnd.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CommentId");
+
+                    b.HasIndex("CommunityId");
 
                     b.HasIndex("PostId");
 
@@ -828,7 +835,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 12, 31, 11, 50, 38, 607, DateTimeKind.Utc).AddTicks(8499),
+                            CreatedAtUtc = new DateTime(2026, 12, 31, 15, 35, 29, 439, DateTimeKind.Utc).AddTicks(9419),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1272,6 +1279,11 @@ namespace SocialBackEnd.Migrations
                         .HasForeignKey("CommentId")
                         .OnDelete(DeleteBehavior.Cascade);
 
+                    b.HasOne("SocialBackEnd.Domain.Entities.Community", "Community")
+                        .WithMany()
+                        .HasForeignKey("CommunityId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("SocialBackEnd.Domain.Entities.Post", "Post")
                         .WithMany()
                         .HasForeignKey("PostId")
@@ -1284,6 +1296,8 @@ namespace SocialBackEnd.Migrations
                         .IsRequired();
 
                     b.Navigation("Comment");
+
+                    b.Navigation("Community");
 
                     b.Navigation("Post");
 

@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Common.Models;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
@@ -29,6 +30,10 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
                 .ExecuteUpdateAsync(set => set.SetProperty(x => x.Title, community.Name), cancellationToken);
             return true;
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflicException("Cộng đồng vừa được sửa ở nơi khác. Hãy tải lại trang.");
+        }
         catch (DbUpdateException)
         {
             // Someone else took the name in between.
@@ -38,7 +43,11 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
     }
 
     /// <inheritdoc />
-    public async Task DeleteAsync(int communityId, CancellationToken cancellationToken = default)
+    public Task<Community?> GetWithRulesAsync(int communityId, CancellationToken cancellationToken = default)
+        => DbContext.Communities.Include(x => x.Rules).FirstOrDefaultAsync(x => x.Id == communityId, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<List<Guid>> DeleteAsync(int communityId, CancellationToken cancellationToken = default)
     {
         // Locks the row: a new article waits here and then fails, instead of slipping in between the next steps.
         await DbContext.Communities.Where(x => x.Id == communityId)
@@ -54,7 +63,9 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
         await DbContext.ContentReports.Where(x => x.CommunityId == communityId)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
+        var chats = await DbContext.ChatConversations.Where(x => x.CommunityId == communityId).Select(x => x.ConversationKey).ToListAsync(cancellationToken);
         await DbContext.Communities.Where(x => x.Id == communityId).ExecuteDeleteAsync(cancellationToken);
+        return chats;
     }
 
     /// <inheritdoc />
@@ -82,7 +93,8 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
         x.Id, x.Name, x.Description,
         x.Members.Count(m => m.Status == CommunityMemberStatus.Active),
         x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.Active),
-        x.CreatedByUserId == viewerId,
+        x.Members.Any(m => m.UserId == viewerId && m.Role == CommunityMemberRole.Owner),
+        x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.Active && m.Role != CommunityMemberRole.Member),
         x.Visibility == CommunityVisibility.Private,
         x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.PendingApproval));
 }

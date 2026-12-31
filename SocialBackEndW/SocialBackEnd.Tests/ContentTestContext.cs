@@ -13,6 +13,7 @@ using NSubstitute;
 using SocialBackEnd.Application.Notifications;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.cache;
+using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
@@ -56,6 +57,8 @@ public sealed class ContentTestContext : IDisposable
     public IContentModerator Moderator { get; } = Substitute.For<IContentModerator>();
     public IEmailNotificationService Emails { get; } = Substitute.For<IEmailNotificationService>();
     public InMemoryCache Cache { get; } = new();
+    public InMemoryMessageStore ChatMessages { get; } = new();
+    public INotificationRealtime Realtime { get; } = Substitute.For<INotificationRealtime>();
     public Queue<IntegrationEventEnvelope> Broker { get; } = [];
     public KafkaEventConsumer Consumer { get; }
 
@@ -116,7 +119,8 @@ public sealed class ContentTestContext : IDisposable
             .AddSingleton<ITokenService, JwtTokenService>()
             .AddSingleton(Options.Create(Jwt))
             .AddSingleton(Substitute.For<ILoginAttemptLimiter>())
-            .AddSingleton(Substitute.For<INotificationRealtime>())
+            .AddSingleton(Realtime)
+            .AddSingleton<IChatMessageStore>(ChatMessages)
             .AddSingleton(files)
             .AddSingleton<IVirusScanner>(Scanner)
             .AddSingleton<IOnceGuard, InMemoryOnceGuard>()

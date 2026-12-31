@@ -77,4 +77,21 @@ public sealed class CassandraChatMessageStoreTests : IDisposable
 
         Assert.Empty((await FindAsync(message)).AttachmentKeys);
     }
+
+    [CassandraFact]
+    public async Task Deleting_a_conversation_leaves_the_others()
+    {
+        var message = await StoreAsync("chat/1/a.png", "unchecked:chat/1/b.png");
+        await StoreAsync("chat/1/other.png");
+        var kept = await StoreAsync();
+        await _store.AppendAsync(ChatMessage.Create(message.ConversationKey, 2, "no images"));
+        await _store.SetReactionAsync(message.ConversationKey, message.MessageId, 2, "👍");
+
+        Assert.Equal(["chat/1/a.png", "unchecked:chat/1/b.png"], (await _store.GetAttachmentKeysAsync(message.ConversationKey)).Order());
+        await _store.DeleteConversationAsync(message.ConversationKey);
+
+        Assert.Empty(await _store.GetLatestAsync(message.ConversationKey, 10));
+        Assert.Empty(await _store.GetReactionsAsync(message.ConversationKey, [message.MessageId]));
+        Assert.Single(await _store.GetLatestAsync(kept.ConversationKey, 10));
+    }
 }

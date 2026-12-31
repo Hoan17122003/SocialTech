@@ -16,6 +16,9 @@ public sealed class Notification : EntityBase
     public int? CommentId { get; set; }
     public Comment? Comment { get; set; }
 
+    public int? CommunityId { get; set; }
+    public Community? Community { get; set; }
+
     /// <summary>Whose profile it opens. Not a foreign key: the text stays true when that account is gone.</summary>
     public Guid? ActorPublicId { get; set; }
 

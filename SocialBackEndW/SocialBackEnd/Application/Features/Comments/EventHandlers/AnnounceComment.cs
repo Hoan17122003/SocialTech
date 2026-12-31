@@ -30,6 +30,15 @@ public sealed class AnnounceComment(NotificationSender notifications, INotificat
                 string.Format(Constant.ResponseSetencesComment.MessageOfArticle, comment.CommentAuthorDisplayName, comment.CommentBody), cancellationToken);
         }
 
+        // A page that is already open keeps listening after its reader was banned or unfollowed. Unless everyone may read the
+        // article (user 0 is nobody), the page only learns that there is something new and has to ask for it.
+        if (!await articles.IsVisibleAsync(comment.ArticleId, viewerId: 0, cancellationToken))
+        {
+            await realtime.SendToPostAsync(
+                comment.ArticleId, NotificationEvents.CommentCreated, new { id = comment.CommentId, postId = comment.ArticleId, isRestricted = true }, cancellationToken);
+            return;
+        }
+
         await realtime.SendToPostAsync(comment.ArticleId, NotificationEvents.CommentCreated, new
         {
             id = comment.CommentId,

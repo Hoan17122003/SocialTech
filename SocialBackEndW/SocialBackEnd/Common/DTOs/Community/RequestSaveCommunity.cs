@@ -12,4 +12,7 @@ public sealed record RequestSaveCommunity
 
     /// <summary>Only members read the articles, and the owner decides who becomes one. Cannot be undone.</summary>
     public bool IsPrivate { get; init; }
+
+    /// <summary>All rules in order. Missing means no change.</summary>
+    public List<string>? Rules { get; init; }
 }

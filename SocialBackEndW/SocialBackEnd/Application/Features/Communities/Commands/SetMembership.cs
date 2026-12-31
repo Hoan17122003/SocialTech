@@ -17,7 +17,7 @@ public sealed class SetMembershipHandler(
     private static readonly TimeSpan Quiet = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// Joins or leaves a community; joining a private one asks its owner first. Repeating it changes nothing.
+    /// Joins or leaves a community; joining a private one asks its managers first. Repeating it changes nothing.
     /// The community's chat follows the membership.
     /// </summary>
     /// <exception cref="NotFoundException">There is no such community.</exception>
@@ -39,16 +39,17 @@ public sealed class SetMembershipHandler(
         {
             if (isMember) hasAsked = membership.Rejoin(isPrivate);
             else membership.Leave();
-            await memberships.SaveStatusAsync(cancellationToken);
+            await memberships.SaveDecisionAsync(cancellationToken);
         }
 
-        // Asking and taking it back in turns must not fill the owner's list.
+        // Asking and taking it back in turns must not fill the managers' lists.
         if (hasAsked && await guard.ClaimAsync($"notify:{NotificationType.CommunityRequest}:{userId}:{communityId}", "1", Quiet) is null)
         {
             var user = (await users.GetByIdAsync(userId, cancellationToken))!;
-            await notifications.TellAsync(
-                community.CreatedByUserId, $"{user.DisplayName} muốn tham gia cộng đồng \"{community.Name}\".", cancellationToken,
-                NotificationType.CommunityRequest, actorPublicId: user.PublicId);
+            foreach (var managerId in await memberships.GetManagerIdsAsync(communityId, cancellationToken))
+                await notifications.TellAsync(
+                    managerId, $"{user.DisplayName} muốn tham gia cộng đồng \"{community.Name}\".", cancellationToken,
+                    NotificationType.CommunityRequest, actorPublicId: user.PublicId, communityId: communityId);
         }
 
         return default;

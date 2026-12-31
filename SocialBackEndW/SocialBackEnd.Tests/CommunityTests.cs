@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NSubstitute;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles.Commands;
@@ -5,11 +6,13 @@ using SocialBackEnd.Application.Features.Articles.Queries;
 using SocialBackEnd.Application.Features.Comments.Commands;
 using SocialBackEnd.Application.Features.Communities.Commands;
 using SocialBackEnd.Application.Features.Communities.Queries;
+using SocialBackEnd.Application.Ports.Outbound.Notifications;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.Article;
 using SocialBackEnd.Common.DTOs.Comment;
 using SocialBackEnd.Common.DTOs.Community;
+using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Common.Models;
 using SocialBackEnd.Common.Models.Article;
@@ -28,8 +31,10 @@ public sealed class CommunityTests : IDisposable
     private Task<int> CreateAsync(string name, int userId = 1, bool isPrivate = false)
         => _context.SendAsync<CreateCommunityCommand, int>(new(userId, new RequestSaveCommunity { Name = name, Description = "mô tả", IsPrivate = isPrivate }));
 
-    private Task<Unit> EditAsync(int userId, int id, string name, bool isPrivate = false)
-        => _context.SendAsync<UpdateCommunityCommand, Unit>(new(userId, id, new RequestSaveCommunity { Name = name, IsPrivate = isPrivate }));
+    private Task<Unit> EditAsync(int userId, int id, string name, bool isPrivate = false, List<string>? rules = null)
+        => _context.SendAsync<UpdateCommunityCommand, Unit>(new(userId, id, new RequestSaveCommunity { Name = name, IsPrivate = isPrivate, Rules = rules }));
+
+    private Task<IReadOnlyList<string>> RulesAsync(int id) => _context.AskAsync<GetCommunityRulesQuery, IReadOnlyList<string>>(new(id));
 
     private Task<Unit> DeleteAsync(int userId, int id) => _context.SendAsync<DeleteCommunityCommand, Unit>(new(userId, id));
 
@@ -37,7 +42,7 @@ public sealed class CommunityTests : IDisposable
         => _context.SendAsync<DecideMemberCommand, Unit>(new(userId, id, ChatTestContext.PublicId(memberId), decision));
 
     private async Task<List<string>> MembersAsync(int id, CommunityMemberStatus status, int userId = 1)
-        => [.. (await _context.AskAsync<ListMembersQuery, List<DetailUserFollow>>(new(userId, id, status, new Paganation()))).Select(x => x.DisplayName)];
+        => [.. (await _context.AskAsync<ListMembersQuery, List<CommunityMemberView>>(new(userId, id, status, new Paganation()))).Select(x => x.DisplayName)];
 
     private Task<CommentView> CommentAsync(int userId, int articleId, int? parentId = null) => _context.SendAsync<CreateCommentCommand, CommentView>(
         new(userId, articleId, new RequestCreateComment { Body = "bình luận", ParentCommentId = parentId, Depth = parentId is null ? 0 : 1 }));
@@ -64,7 +69,7 @@ public sealed class CommunityTests : IDisposable
     public async Task Creator_owns_a_unique_name()
     {
         var id = await CreateAsync(" Lập trình Đa nền tảng ");
-        Assert.Equal(new CommunityView(id, "Lập trình Đa nền tảng", "mô tả", 1, true, true, false, false), await GetAsync(1, id));
+        Assert.Equal(new CommunityView(id, "Lập trình Đa nền tảng", "mô tả", 1, true, true, true, false, false), await GetAsync(1, id));
         Assert.Equal("lap-trinh-da-nen-tang", _context.Query(db => db.Communities.Single().Slug));
 
         await Assert.ThrowsAsync<ConflicException>(() => CreateAsync("lap trinh - da NEN tang!", 2));
@@ -214,6 +219,7 @@ public sealed class CommunityTests : IDisposable
         Assert.Equal(["User 2 muốn tham gia cộng đồng \"Kín\"."], Told(1));
 
         await DecideAsync(id, 2, MemberDecision.Accept);
+        Assert.All(_context.Query(db => db.Notifications.ToList()), x => Assert.Equal(id, x.CommunityId));
         Assert.Equal(["Bạn đã được nhận vào cộng đồng \"Kín\"."], Told(2));
         await PostAsync(2, id);
         // Leaving and coming back needs a new permission.
@@ -279,7 +285,7 @@ public sealed class CommunityTests : IDisposable
         await EditAsync(1, id, "DEV");
         await Assert.ThrowsAsync<ConflicException>(() => EditAsync(1, id, "khac"));
         await EditAsync(1, id, " Tên mới ", isPrivate: true);
-        Assert.Equal(new CommunityView(id, "Tên mới", null, 1, true, true, true, false), await GetAsync(1, id));
+        Assert.Equal(new CommunityView(id, "Tên mới", null, 1, true, true, true, true, false), await GetAsync(1, id));
         Assert.Equal(["Tên mới"], _context.Query(db => db.ChatConversations.Select(x => x.Title!).ToList()));
         Assert.Empty(await NewsAsync(3));
         await Assert.ThrowsAsync<ValidationException>(() => EditAsync(1, id, "Tên mới"));
@@ -301,8 +307,16 @@ public sealed class CommunityTests : IDisposable
         _context.Query(db => { db.ChatConversations.Add(ChatConversation.CreateCommunity(id, 1, "Dev")); return db.SaveChanges(); });
         _context.Query(db => { db.ContentReports.Add(new ContentReport { CommunityId = id, ReporterUserId = 2 }); return db.SaveChanges(); });
 
+        var chat = _context.Query(db => db.ChatConversations.Single().ConversationKey);
+        await _context.ChatMessages.AppendAsync(ChatMessage.Create(chat, 1, "xin chào", attachmentKeys: ["unchecked:chat/1/a.png"]));
+        await _context.ChatMessages.AppendAsync(ChatMessage.Create(Guid.NewGuid(), 1, "nhóm khác"));
+
         await DeleteAsync(1, id);
         await _context.DeliverAsync();
+
+        Assert.Equal("nhóm khác", Assert.Single(_context.ChatMessages.Rows.Values).Content);
+        await _context.Media.Received().DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.SequenceEqual(new[] { "chat/1/a.png" })));
+        await _context.Publisher.Received(1).PublishStoredAsync(nameof(ChatSearchCleanupIntegrationEvent), Arg.Any<string>(), Arg.Is<string>(x => x.Contains(chat.ToString())), Arg.Any<CancellationToken>());
 
         await Assert.ThrowsAsync<NotFoundException>(() => GetAsync(1, id));
         Assert.Equal([(null, expected), (other, PostStatus.Published), (null, expected)],
@@ -325,5 +339,127 @@ public sealed class CommunityTests : IDisposable
         await Assert.ThrowsAsync<ForbiddenException>(() => DecideAsync(id, 3, MemberDecision.Ban, userId: 2));
         await Assert.ThrowsAsync<ForbiddenException>(() => MembersAsync(id, CommunityMemberStatus.Active, userId: 2));
         await Assert.ThrowsAsync<NotFoundException>(() => DeleteAsync(1, 999));
+    }
+
+    /// <summary>A moderator handles people, but neither the community itself nor other moderators.</summary>
+    [Fact]
+    public async Task Moderators_help_the_owner()
+    {
+        var id = await CreateAsync("Kín", isPrivate: true);
+        foreach (var member in new[] { 2, 3 })
+        {
+            await SetMemberAsync(member, id);
+            await DecideAsync(id, member, MemberDecision.Accept);
+            await DecideAsync(id, member, MemberDecision.Promote);
+        }
+        Assert.Contains("Bạn đã trở thành quản lý của cộng đồng \"Kín\".", Told(2));
+        Assert.Equal((false, true), (await GetAsync(2, id)) is var x ? (x.IsOwner, x.CanManage) : default);
+
+        await SetMemberAsync(4, id);
+        Assert.Contains("User 4 muốn tham gia cộng đồng \"Kín\".", Told(2));
+        await DecideAsync(id, 4, MemberDecision.Accept, userId: 2);
+        await DecideAsync(id, 4, MemberDecision.Ban, userId: 2);
+        await DecideAsync(id, 4, MemberDecision.Unban, userId: 2);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => DecideAsync(id, 3, MemberDecision.Ban, userId: 2));
+        await Assert.ThrowsAsync<ForbiddenException>(() => DecideAsync(id, 3, MemberDecision.Demote, userId: 2));
+        await Assert.ThrowsAsync<ForbiddenException>(() => DecideAsync(id, 2, MemberDecision.MakeOwner, userId: 2));
+        await Assert.ThrowsAsync<ValidationException>(() => DecideAsync(id, 1, MemberDecision.Ban, userId: 2));
+        await Assert.ThrowsAsync<ForbiddenException>(() => EditAsync(2, id, "Khác", isPrivate: true));
+        await Assert.ThrowsAsync<ForbiddenException>(() => DeleteAsync(2, id));
+
+        // The office ends with the membership, also when they come back.
+        await SetMemberAsync(2, id, false);
+        await Assert.ThrowsAsync<ForbiddenException>(() => MembersAsync(id, CommunityMemberStatus.Active, userId: 2));
+        await SetMemberAsync(2, id);
+        await DecideAsync(id, 2, MemberDecision.Accept);
+        Assert.False((await GetAsync(2, id)).CanManage);
+        await DecideAsync(id, 3, MemberDecision.Demote);
+        await Assert.ThrowsAsync<ForbiddenException>(() => MembersAsync(id, CommunityMemberStatus.Active, userId: 3));
+    }
+
+    /// <summary>Exactly one person owns a community; the former owner stays as moderator and may leave.</summary>
+    [Fact]
+    public async Task Owner_hands_over()
+    {
+        var id = await CreateAsync("Dev");
+        await SetMemberAsync(2, id);
+        await SetMemberAsync(3, id);
+        await SetMemberAsync(3, id, false);
+        await Assert.ThrowsAsync<ConflicException>(() => DecideAsync(id, 3, MemberDecision.MakeOwner));
+        await Assert.ThrowsAsync<ValidationException>(() => DecideAsync(id, 1, MemberDecision.MakeOwner));
+
+        await DecideAsync(id, 2, MemberDecision.MakeOwner);
+        Assert.Equal(["Bạn là chủ mới của cộng đồng \"Dev\"."], Told(2));
+        Assert.Equal((false, true), (await GetAsync(1, id)) is var x ? (x.IsOwner, x.CanManage) : default);
+        await Assert.ThrowsAsync<ForbiddenException>(() => DeleteAsync(1, id));
+        await SetMemberAsync(1, id, false);
+        await EditAsync(2, id, "Mới");
+        await DeleteAsync(2, id);
+    }
+
+    /// <summary>Two handovers at once must not make two owners.</summary>
+    [Fact]
+    public async Task Double_handover_has_one_winner()
+    {
+        var id = await CreateAsync("Dev");
+        await SetMemberAsync(2, id);
+        await SetMemberAsync(3, id);
+        _context.BeforeNextSave = () => DecideAsync(id, 2, MemberDecision.MakeOwner);
+        await Assert.ThrowsAsync<ConflicException>(() => DecideAsync(id, 3, MemberDecision.MakeOwner));
+        Assert.Equal(2, _context.Query(db => db.CommunityMemberships.Single(m => m.Role == CommunityMemberRole.Owner).UserId));
+    }
+
+    /// <summary>Promoting someone at the moment of their ban must not bring them back as moderator later.</summary>
+    [Fact]
+    public async Task Ban_and_promotion_exclude_each_other()
+    {
+        var id = await CreateAsync("Dev");
+        await SetMemberAsync(2, id);
+        _context.BeforeNextSave = () => DecideAsync(id, 2, MemberDecision.Promote);
+        await Assert.ThrowsAsync<ConflicException>(() => DecideAsync(id, 2, MemberDecision.Ban));
+    }
+
+    /// <summary>Rules keep their order, are replaced as a whole, and stay when a request does not mention them.</summary>
+    [Fact]
+    public async Task Owner_writes_rules()
+    {
+        var id = await CreateAsync("Dev");
+        Assert.Empty(await RulesAsync(id));
+        await EditAsync(1, id, "Dev", rules: [" Lịch sự ", "", "Không quảng cáo"]);
+        Assert.Equal(["Lịch sự", "Không quảng cáo"], await RulesAsync(id));
+        await EditAsync(1, id, "Dev 2");
+        Assert.Equal(2, (await RulesAsync(id)).Count);
+        await EditAsync(1, id, "Dev 2", rules: ["Không quảng cáo"]);
+        Assert.Equal(["Không quảng cáo"], await RulesAsync(id));
+        Assert.Equal(1, _context.Query(db => db.CommunityRules.Count()));
+
+        await Assert.ThrowsAsync<ValidationException>(() => EditAsync(1, id, "Dev 2", rules: [new string('a', 151)]));
+        await Assert.ThrowsAsync<ValidationException>(() => EditAsync(1, id, "Dev 2", rules: [.. Enumerable.Repeat("a", 21)]));
+        await Assert.ThrowsAsync<ForbiddenException>(() => EditAsync(2, id, "Dev 2", rules: []));
+        await EditAsync(1, id, "Dev 2", rules: []);
+        Assert.Empty(await RulesAsync(id));
+        await Assert.ThrowsAsync<NotFoundException>(() => RulesAsync(999));
+    }
+
+    /// <summary>
+    /// A page that is already open keeps listening after its reader was banned. So the text of a comment is only pushed when
+    /// everyone may read it; otherwise the browser has to ask, and is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_pages_get_no_private_text(bool isPrivate)
+    {
+        var id = await CreateAsync("Dev", isPrivate: isPrivate);
+        var articleId = await PostAsync(1, id);
+        await _context.DeliverAsync();
+        await CommentAsync(1, articleId);
+        await _context.DeliverAsync();
+
+        var payload = JsonSerializer.Serialize(Assert.Single(
+            _context.Realtime.ReceivedCalls(), x => x.GetMethodInfo().Name == nameof(INotificationRealtime.SendToPostAsync)).GetArguments()[2], JsonSerializerOptions.Web);
+        Assert.Contains($"\"postId\":{articleId}", payload);
+        Assert.Equal(!isPrivate, payload.Contains("body"));
     }
 }

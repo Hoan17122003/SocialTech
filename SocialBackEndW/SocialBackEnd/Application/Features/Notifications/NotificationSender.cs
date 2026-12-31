@@ -39,11 +39,12 @@ public sealed class NotificationSender(INotificationRepository notifications, IN
     /// <summary>Tells one user something that can happen more than once, so a repeated call tells it again.</summary>
     public async Task TellAsync(
         int recipientId, string message, CancellationToken cancellationToken,
-        NotificationType type = NotificationType.General, int? postId = null, int? commentId = null, Guid? actorPublicId = null)
+        NotificationType type = NotificationType.General, int? postId = null, int? commentId = null, Guid? actorPublicId = null, int? communityId = null)
     {
         var notification = new Notification
         {
-            RecipientUserId = recipientId, Type = type, PostId = postId, CommentId = commentId, ActorPublicId = actorPublicId, Message = Shorten(message)
+            RecipientUserId = recipientId, Type = type, PostId = postId, CommentId = commentId, ActorPublicId = actorPublicId, CommunityId = communityId,
+            Message = Shorten(message)
         };
         await notifications.AddAsync(notification, cancellationToken);
         await notifications.SaveChangesAsync(cancellationToken);
@@ -61,7 +62,8 @@ public sealed class NotificationSender(INotificationRepository notifications, IN
             // MySQL returns DateTime without a kind; without this the browser would read UTC as local time.
             DateTime.SpecifyKind(notification.CreatedAtUtc, DateTimeKind.Utc),
             notification.ReadAtUtc is { } readAt ? DateTime.SpecifyKind(readAt, DateTimeKind.Utc) : null,
-            notification.ActorPublicId);
+            notification.ActorPublicId,
+            notification.CommunityId);
 
     /// <summary>Fits a text into the column without cutting an emoji in half.</summary>
     private static string Shorten(string text)

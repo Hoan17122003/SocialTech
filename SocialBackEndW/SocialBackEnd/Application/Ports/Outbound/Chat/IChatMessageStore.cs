@@ -23,6 +23,12 @@ public interface IChatMessageStore
     /// <summary>Persists only the image keys, so an edit made meanwhile is kept.</summary>
     Task UpdateAttachmentsAsync(ChatMessage message, CancellationToken cancellationToken = default);
 
+    /// <summary>Returns the image keys of all messages of a conversation, as they are stored.</summary>
+    Task<IReadOnlyList<string>> GetAttachmentKeysAsync(Guid conversationKey, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes all messages and reactions of a conversation.</summary>
+    Task DeleteConversationAsync(Guid conversationKey, CancellationToken cancellationToken = default);
+
     /// <summary>Counts messages from other users after the given time, stopping at <paramref name="limit"/>.</summary>
     Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default);
 

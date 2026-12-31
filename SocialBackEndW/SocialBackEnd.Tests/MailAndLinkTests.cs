@@ -132,6 +132,8 @@ public sealed class MailAndLinkTests : IDisposable
         Assert.Equal(KafkaLane.Fast, LaneOf(typeof(AnnounceComment)));
         Assert.Equal(KafkaLane.Fast, LaneOf(typeof(UpdateInboxPreview)));
         Assert.Equal(KafkaLane.ChatSearch, LaneOf(typeof(IndexChatMessage)));
+        Assert.Equal(KafkaLane.ChatSearch, LaneOf(typeof(RemoveChatFromSearch)));
+        Assert.Equal(KafkaLane.Background, LaneOf(typeof(PurgeChat)));
     }
 
     private sealed class TokenHandler(int lifetimeSeconds) : HttpMessageHandler

@@ -62,9 +62,10 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
     {
         nameof(EmailVerificationRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => topics.Notification,
         nameof(CommentCreatedIntegrationEvent) => topics.CommentCreate,
-        nameof(ChatMessageSentIntegrationEvent) => topics.ChatMessageSent,
+        nameof(ChatMessageSentIntegrationEvent) or nameof(ChatSearchCleanupIntegrationEvent) => topics.ChatMessageSent,
         nameof(ArticleSubmittedIntegrationEvent) or nameof(CommentSubmittedIntegrationEvent) or nameof(NotifyFollowersIntegrationEvent)
             or nameof(ProfileImageUploadedIntegrationEvent) or nameof(ChatImagesSentIntegrationEvent)
+            or nameof(ChatDeletedIntegrationEvent)
             => topics.Background,
         nameof(EmailFollowersIntegrationEvent) => topics.MassEmail,
         _ => topics.DomainEvents

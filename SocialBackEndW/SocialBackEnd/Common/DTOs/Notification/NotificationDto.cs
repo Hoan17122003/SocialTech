@@ -10,4 +10,5 @@ public sealed record NotificationDto(
     DateTime CreatedAtUtc,
     DateTime? ReadAtUtc,
     // Whose profile it opens, for example a new follower.
-    Guid? ActorPublicId);
+    Guid? ActorPublicId,
+    int? CommunityId);

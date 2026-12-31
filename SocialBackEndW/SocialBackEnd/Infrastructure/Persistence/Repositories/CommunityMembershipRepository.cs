@@ -56,7 +56,14 @@ public sealed class CommunityMembershipRepository
     }
 
     /// <inheritdoc />
-    public async Task SaveStatusAsync(CancellationToken cancellationToken = default)
+    public Task<List<int>> GetManagerIdsAsync(int communityId, CancellationToken cancellationToken = default)
+        => DbContext.CommunityMemberships
+            .Where(x => x.CommunityId == communityId && x.Status == CommunityMemberStatus.Active && x.Role != CommunityMemberRole.Member)
+            .Select(x => x.UserId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public async Task SaveDecisionAsync(CancellationToken cancellationToken = default)
     {
         try
         {
@@ -69,7 +76,7 @@ public sealed class CommunityMembershipRepository
     }
 
     /// <inheritdoc />
-    public Task<List<DetailUserFollow>> ListAsync(
+    public Task<List<CommunityMemberView>> ListAsync(
         int communityId, CommunityMemberStatus status, Paganation paganation, CancellationToken cancellationToken = default)
     {
         var (skip, take) = paganation.ToRange();
@@ -78,7 +85,8 @@ public sealed class CommunityMembershipRepository
             .OrderBy(x => x.Id)
             .Skip(skip)
             .Take(take)
-            .Select(x => new DetailUserFollow(x.User.PublicId, x.User.ProfileImageUrl ?? string.Empty, x.User.DisplayName))
+            .Select(x => new CommunityMemberView(
+                x.User.PublicId, x.User.ProfileImageUrl ?? string.Empty, x.User.DisplayName, x.Role == CommunityMemberRole.Moderator))
             .ToListAsync(cancellationToken);
     }
 

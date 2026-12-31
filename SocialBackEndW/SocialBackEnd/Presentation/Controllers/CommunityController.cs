@@ -55,18 +55,23 @@ public sealed class CommunityController : ControllerBase
         return Ok(ApiResponse<bool>.Ok(true));
     }
 
-    /// <summary>People with this status, for the owner.</summary>
+    [HttpGet("{communityId:int}/rules")]
+    public async Task<IActionResult> Rules(
+        [FromRoute] int communityId, [FromServices] IQueryHandler<GetCommunityRulesQuery, IReadOnlyList<string>> handler, CancellationToken cancellationToken)
+        => Ok(ApiResponse<IReadOnlyList<string>>.Ok(await handler.HandleAsync(new GetCommunityRulesQuery(communityId), cancellationToken)));
+
+    /// <summary>People with this status, for the managers.</summary>
     [HttpGet("{communityId:int}/members")]
     public async Task<IActionResult> Members(
         [FromRoute] int communityId,
         [FromQuery, EnumDataType(typeof(CommunityMemberStatus))] CommunityMemberStatus status,
         [FromQuery] Paganation paganation,
-        [FromServices] IQueryHandler<ListMembersQuery, List<DetailUserFollow>> handler,
+        [FromServices] IQueryHandler<ListMembersQuery, List<CommunityMemberView>> handler,
         CancellationToken cancellationToken)
-        => Ok(ApiResponse<List<DetailUserFollow>>.Ok(
+        => Ok(ApiResponse<List<CommunityMemberView>>.Ok(
             await handler.HandleAsync(new ListMembersQuery(User.GetUserId(), communityId, status, paganation), cancellationToken)));
 
-    [HttpPost("{communityId:int}/members/{publicId:guid}/{decision:regex(^(accept|decline|ban|unban)$)}")]
+    [HttpPost("{communityId:int}/members/{publicId:guid}/{decision:regex(^(accept|decline|ban|unban|promote|demote|makeowner)$)}")]
     public async Task<IActionResult> DecideMember(
         [FromRoute] int communityId, [FromRoute] Guid publicId, [FromRoute] MemberDecision decision,
         [FromServices] ICommandHandler<DecideMemberCommand, Unit> handler, CancellationToken cancellationToken)

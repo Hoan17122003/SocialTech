@@ -224,6 +224,18 @@ public sealed class InMemoryMessageStore : IChatMessageStore
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> GetAttachmentKeysAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<string>>(Rows.Values.Where(x => x.ConversationKey == conversationKey).SelectMany(x => x.AttachmentKeys).ToList());
+
+    /// <inheritdoc />
+    public Task DeleteConversationAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+    {
+        foreach (var key in Rows.Keys.Where(x => x.Key == conversationKey).ToList()) Rows.Remove(key);
+        foreach (var key in _reactions.Keys.Where(x => x.Item1 == conversationKey).ToList()) _reactions.Remove(key);
+        return Task.CompletedTask;
+    }
+
     private ChatMessage Row(ChatMessage message) => Rows[(message.ConversationKey, message.SentAtUtc, message.MessageId)];
 
     public Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default)
