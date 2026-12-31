@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { formatDateTime } from '@/common/utils/format-date';
+import { APP_ROUTES } from '@/common/constants/app-routes';
 import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
 import CommentComposer from './comment-article/comment-composer';
@@ -19,7 +20,7 @@ import { AvatarImage } from '@/shared/ui/avatar-image';
 export function ArticleDetailCard({ articleId }: { articleId: number }) {
     const [article, setArticle] = useState<ArticleDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const { comments, isLoading: isLoadingComments, hasMore, isLoadingMore, loadMore, myProfile, submit } = useArticleComments(articleId);
+    const { comments, isLoading: isLoadingComments, hasMore, isLoadingMore, loadMore, myProfile, submit, resubmit } = useArticleComments(articleId);
     const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
     const [isReporting, setIsReporting] = useState(false);
     const [popup, setPopup] = useState<string | null>(null);
@@ -154,7 +155,16 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                             </div>
                             <div>
                                 <p className="text-sm font-bold text-[var(--foreground)] leading-none">{article.nameAuthor}</p>
-                                <p className="text-[11px] text-[var(--muted)] mt-1.5">Xuất bản lúc {formatDateTime(article.createDate)}</p>
+                                <p className="text-[11px] text-[var(--muted)] mt-1.5">Xuất bản lúc {formatDateTime(article.createDate)}
+                                    {article.communityId && (
+                                        <>
+                                            {' trong '}
+                                            <Link href={`${APP_ROUTES.communities}/${article.communityId}`} className="font-bold hover:text-[var(--accent)]">
+                                                {article.communityName}
+                                            </Link>
+                                        </>
+                                    )}
+                                </p>
                             </div>
                             <div className="ml-auto flex gap-4 text-xs font-bold text-[var(--muted)]">
                                 <button type="button" aria-pressed={article.isSaved} onClick={() => void handleSave()} className="cursor-pointer hover:text-[var(--accent)]">
@@ -327,6 +337,7 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                                     <CommentActions
                                                         comment={comment}
                                                         isLocked={article.status === LOCKED}
+                                                        onResubmit={resubmit}
                                                         onReply={() => {
                                                             setReplyTo(comment);
                                                             commentsRef.current?.scrollIntoView({ behavior: 'smooth' });

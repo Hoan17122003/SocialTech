@@ -16,6 +16,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTheme } from '@/providers/theme-provider';
 import { APP_ROLES } from '@/shared/security/security.config';
 import { FollowRequests } from './follow-requests';
+import { Followers } from './followers';
 import { ProfilePosts } from './profile-posts';
 
 const PASSWORD_RULE = 'Ít nhất 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.';
@@ -23,6 +24,7 @@ const PASSWORD_RULE = 'Ít nhất 12 ký tự, gồm chữ hoa, chữ thường,
 export function ProfilePanel({ userId }: { userId?: string }) {
     const { theme, toggleTheme } = useTheme();
     const { hasRole } = useAuth();
+    const [acceptedCount, setAcceptedCount] = useState(0);
     const [profile, setProfile] = useState<UserProfile | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
@@ -384,11 +386,20 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                     </div>
 
                     {profile.isPermissionEdit && (
-                        <FollowRequests
-                            onAccepted={() =>
-                                setProfile((current) => current && { ...current, followersCount: current.followersCount + 1 })
-                            }
-                        />
+                        <>
+                            <FollowRequests
+                                onAccepted={() => {
+                                    setProfile((current) => current && { ...current, followersCount: current.followersCount + 1 });
+                                    setAcceptedCount((x) => x + 1);
+                                }}
+                            />
+                            <Followers
+                                key={acceptedCount}
+                                onRemoved={() =>
+                                    setProfile((current) => current && { ...current, followersCount: current.followersCount - 1 })
+                                }
+                            />
+                        </>
                     )}
 
                     {/* Recent Posts Panel */}

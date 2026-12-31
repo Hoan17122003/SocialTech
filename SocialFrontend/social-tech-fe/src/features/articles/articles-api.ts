@@ -34,7 +34,7 @@ export const articlesApi = {
 
         return httpClient.get<ResponseGetNewsPaper>(`/api/Article/news${query}`);
     },
-    list(kind: ArticleListKind, params: RequestGetNewsPaper & { author?: string; text?: string }) {
+    list(kind: ArticleListKind, params: RequestGetNewsPaper & { author?: string; text?: string; community?: number }) {
         return httpClient.get<ResponseGetNewsPaper>(`/api/Article/list/${kind}${toQueryString(params)}`);
     },
     setSaved(articleId: number, isSaved: boolean) {
@@ -68,6 +68,9 @@ export const articlesApi = {
         }
 
         return httpClient.post<ApiResponse<CommentView>>(`/api/Article/comment/${articleId}`, objectToFormData(data));
+    },
+    updateComment(commentId: number, body: string) {
+        return httpClient.put<ApiResponse<CommentView>>(`/api/Article/comment/${commentId}`, objectToFormData({ body }));
     },
     /** Null removes the reaction. */
     react(articleId: number, reaction: Reaction | null) {

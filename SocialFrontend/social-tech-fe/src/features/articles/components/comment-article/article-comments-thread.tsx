@@ -15,7 +15,7 @@ type Props = {
 };
 
 export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCountChange }: Props) {
-    const { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit } = useArticleComments(articleId);
+    const { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit, resubmit } = useArticleComments(articleId);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [draft, setDraft] = useState('');
     const [attachments, setAttachments] = useState<File[]>([]);
@@ -243,6 +243,7 @@ export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCo
                                     <CommentActions
                                         comment={comment}
                                         isLocked={isLocked}
+                                        onResubmit={resubmit}
                                         onReply={() => {
                                             setReplyTo(comment);
                                             draftInputRef.current?.focus();

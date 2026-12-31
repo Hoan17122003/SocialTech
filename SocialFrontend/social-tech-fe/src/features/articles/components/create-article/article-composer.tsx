@@ -15,11 +15,11 @@ import { TechEditor } from './article-composer/tech-editor';
 import { starterMarkdown } from './article-composer/constants';
 import type { ArticleComposerProps, ArticleMode } from './article-composer/types';
 
-export function ArticleComposer({ titlePage }: ArticleComposerProps) {
+export function ArticleComposer({ titlePage, communityId = '' }: ArticleComposerProps) {
     const { theme } = useTheme();
     const [articleMode, setArticleMode] = useState<ArticleMode>('standard');
     const attachments = useAttachmentManager();
-    const formState = useArticleForm({ attachmentPreviews: attachments.attachmentPreviews, resetAttachments: attachments.resetAttachments, onReset: () => setArticleMode('standard'), onSubmitted: () => setArticleMode('standard') });
+    const formState = useArticleForm({ communityId, attachmentPreviews: attachments.attachmentPreviews, resetAttachments: attachments.resetAttachments, onReset: () => setArticleMode('standard'), onSubmitted: () => setArticleMode('standard') });
 
     function selectMode(mode: ArticleMode) {
         setArticleMode(mode);

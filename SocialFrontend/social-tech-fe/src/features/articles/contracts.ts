@@ -43,6 +43,8 @@ export type ArticleDetail = {
     /** Why it was removed or locked; only the author gets it. */
     moderationNote?: string | null;
     canAppeal: boolean;
+    communityId?: number | null;
+    communityName?: string | null;
 };
 
 /** Names of the reactions in the API that the UI offers. */
@@ -55,7 +57,7 @@ export type BasicArticle = ArticleDetail & {
 };
 
 /** Lists that differ per person; the common feed is "news". */
-export type ArticleListKind = 'Followed' | 'Own' | 'Saved' | 'Author' | 'Search';
+export type ArticleListKind = 'Followed' | 'Own' | 'Saved' | 'Author' | 'Search' | 'Community';
 
 export type RequestGetNewsPaper = {
     limit: number;
@@ -80,6 +82,7 @@ export type CommentOfArticleModelView = {
     status: string;
     moderationNote?: string | null;
     canAppeal: boolean;
+    canResubmit: boolean;
 };
 
 export type CommentView = {

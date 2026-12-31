@@ -6,14 +6,14 @@ const PAGE_SIZE = 20;
 
 export type NewsList = 'Latest' | Exclude<ArticleListKind, 'Author'>;
 
-function loadPage(list: NewsList, text: string, before?: number) {
+function loadPage(list: NewsList, text: string, community?: number, before?: number) {
     return list === 'Latest'
         ? articlesApi.news({ limit: PAGE_SIZE, before })
-        : articlesApi.list(list, { limit: PAGE_SIZE, before, text: text || undefined });
+        : articlesApi.list(list, { limit: PAGE_SIZE, before, text: text || undefined, community });
 }
 
 /** One list of articles, page by page. Give the component a new key to show another list. */
-export function useNewsFeed(list: NewsList, text: string) {
+export function useNewsFeed(list: NewsList, text: string, community?: number) {
     const [articles, setArticles] = useState<BasicArticle[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadFailed, setLoadFailed] = useState(false);
@@ -29,7 +29,7 @@ export function useNewsFeed(list: NewsList, text: string) {
             try {
                 setLoading(true);
                 setLoadFailed(false);
-                const response = await loadPage(list, text);
+                const response = await loadPage(list, text, community);
                 if (!isMounted) return;
 
                 const page = response.data ?? [];
@@ -48,7 +48,7 @@ export function useNewsFeed(list: NewsList, text: string) {
         return () => {
             isMounted = false;
         };
-    }, [attempt, list, text]);
+    }, [attempt, community, list, text]);
 
     /** Appends the articles after the last loaded one. */
     async function loadMore() {
@@ -56,7 +56,7 @@ export function useNewsFeed(list: NewsList, text: string) {
         setLoadingMore(true);
         setLoadMoreFailed(false);
         try {
-            const page = (await loadPage(list, text, nextBefore)).data ?? [];
+            const page = (await loadPage(list, text, community, nextBefore)).data ?? [];
             // An article that was waiting for its check at the top can come again at its normal place.
             setArticles((current) => [...current, ...page.filter((item) => !current.some((known) => known.id === item.id))]);
             setNextBefore(getNextBefore(page));

@@ -31,6 +31,8 @@ export const ROUTE_SECURITY_RULES: SecurityRule[] = [
     { endpoint: '/articles/:id', authentication: authenticatedAccess },
     { endpoint: '/article/:id/update', authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.news, authentication: authenticatedAccess },
+    { endpoint: APP_ROUTES.communities, authentication: authenticatedAccess },
+    { endpoint: '/communities/:id', authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.chat, authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.profile, authentication: authenticatedAccess },
     { endpoint: '/profile/:id', authentication: authenticatedAccess },
@@ -53,6 +55,7 @@ export const API_SECURITY_RULES: SecurityRule[] = [
     { endpoint: '/api/Auth/logout', authentication: authenticatedAccess },
     { endpoint: '/api/User/**', authentication: authenticatedAccess },
     { endpoint: '/api/Article/**', authentication: authenticatedAccess },
+    { endpoint: '/api/Community/**', authentication: authenticatedAccess },
     { endpoint: '/api/Chat/**', authentication: authenticatedAccess },
     { endpoint: '/api/Moderation/**', authentication: authenticatedAccess },
 

@@ -22,7 +22,7 @@ const navItems = [
         href: '/news',
         label: 'Tin tuc',
         icon: (
-            <svg className="h-4 w-4 lg:mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -32,10 +32,23 @@ const navItems = [
         ),
     },
     {
+        href: APP_ROUTES.communities,
+        label: 'Cộng đồng',
+        icon: (
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M17 20h5v-2a4 4 0 00-5-3.87M9 20H4v-2a5 5 0 0110 0v2H9zm3-12a3 3 0 11-6 0 3 3 0 016 0zm7 1a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"
+                />
+            </svg>
+        ),
+    },
+    {
         href: APP_ROUTES.createArticle,
         label: 'Create Article',
         icon: (
-            <svg className="h-4 w-4 lg:mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -48,7 +61,7 @@ const navItems = [
         href: '/profile',
         label: 'Profile',
         icon: (
-            <svg className="h-4 w-4 lg:mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -63,7 +76,7 @@ const moderationItem = {
     href: APP_ROUTES.moderation,
     label: 'Kiểm duyệt',
     icon: (
-        <svg className="h-4 w-4 lg:mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3zm-3 9l2 2 4-4" />
         </svg>
     ),
@@ -125,21 +138,31 @@ export function AppHeader() {
                     </Authorized>
                 </div>
 
-                <nav className="flex items-center gap-1 lg:gap-3">
+                <nav className="flex items-center gap-0.5 sm:gap-1 lg:gap-3">
                     <Authorized>
                         {(isModerator ? [...navItems, moderationItem] : navItems).map((item) => (
                             <Link
                                 key={item.href}
                                 href={item.href}
+                                title={item.label}
                                 className={cn(
-                                    'flex items-center whitespace-nowrap rounded-full px-2.5 py-2 text-sm font-semibold lg:px-4 transition-all duration-300 hover:scale-105 active:scale-95',
+                                    'flex items-center gap-1.5 rounded-full px-2 py-2 text-sm font-semibold sm:px-2.5 xl:px-4 transition-all duration-300 hover:scale-105 active:scale-95',
                                     pathname === item.href
                                         ? 'bg-[var(--accent)] text-white shadow-md'
                                         : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--bg-hover)]',
                                 )}
                             >
                                 {item.icon}
-                                <span className="sr-only lg:not-sr-only">{item.label}</span>
+                                <span
+                                    className={
+                                        // One more item leaves no room for the search on a small laptop.
+                                        isModerator
+                                            ? 'sr-only 2xl:not-sr-only 2xl:whitespace-nowrap'
+                                            : 'sr-only xl:not-sr-only xl:whitespace-nowrap'
+                                    }
+                                >
+                                    {item.label}
+                                </span>
                             </Link>
                         ))}
 

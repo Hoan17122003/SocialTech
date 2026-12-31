@@ -35,6 +35,14 @@ export const usersApi = {
     unfollow(publicId: string) {
         return httpClient.post<ApiResponse<FollowState>>(`/api/User/unfollow/${publicId}`);
     },
+    getFollowers(page: number, limit: number) {
+        return httpClient.get<UsersResponse>(
+            `/api/User/followers${toQueryString({ 'paganation.page': page, 'paganation.limit': limit })}`,
+        );
+    },
+    removeFollower(publicId: string) {
+        return httpClient.delete(`/api/User/followers/${publicId}`);
+    },
     getFollowRequests() {
         return httpClient.get<UsersResponse>(`/api/User/follow-requests${toQueryString({ page: 1, limit: 50 })}`);
     },

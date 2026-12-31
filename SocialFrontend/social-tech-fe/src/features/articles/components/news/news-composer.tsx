@@ -14,17 +14,18 @@ import { NewsFilters } from './news-composer/ui/NewsFilters';
 import { NewsNotice } from './news-composer/ui/NewsNotice';
 import { NewsEmptyState, NewsError, NewsLoading } from './news-composer/ui/NewsState';
 
-/** The articles page. With a search text from the header it shows what was found instead of the feed. */
-export function NewComposer({ searchText = '' }: { searchText?: string }) {
+/** The articles page. With a search text from the header it shows what was found instead of the feed; with a community, its articles. */
+export function NewComposer({ searchText = '', communityId }: { searchText?: string; communityId?: number }) {
     const router = useRouter();
     const [list, setList] = useState<NewsList>('Latest');
-    const shownList = searchText ? 'Search' : list;
+    const shownList = communityId ? 'Community' : searchText ? 'Search' : list;
 
     return (
         <NewsPageContent
             key={`${shownList}:${searchText}`}
             list={shownList}
             searchText={searchText}
+            communityId={communityId}
             onListChange={(next) => {
                 setList(next);
                 if (searchText) router.push(APP_ROUTES.news);
@@ -33,10 +34,10 @@ export function NewComposer({ searchText = '' }: { searchText?: string }) {
     );
 }
 
-type ContentProps = { list: NewsList; searchText: string; onListChange: (list: NewsList) => void };
+type ContentProps = { list: NewsList; searchText: string; communityId?: number; onListChange: (list: NewsList) => void };
 
-function NewsPageContent({ list, searchText, onListChange }: ContentProps) {
-    const { articles, setArticles, loading, loadFailed, reload, hasMore, loadingMore, loadMoreFailed, loadMore } = useNewsFeed(list, searchText);
+function NewsPageContent({ list, searchText, communityId, onListChange }: ContentProps) {
+    const { articles, setArticles, loading, loadFailed, reload, hasMore, loadingMore, loadMoreFailed, loadMore } = useNewsFeed(list, searchText, communityId);
     const [activeTab, setActiveTab] = useState('All');
     const interactions = useNewsInteractions({ setArticles });
     const filteredArticles = useMemo(
@@ -56,7 +57,7 @@ function NewsPageContent({ list, searchText, onListChange }: ContentProps) {
             )}
             <SectionShell
                 eyebrow=""
-                title={searchText ? `Kết quả cho "${searchText}"` : 'News'}
+                title={communityId ? 'Bài viết' : searchText ? `Kết quả cho "${searchText}"` : 'News'}
                 description=""
             >
                 <NewsFilters

@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import Link from 'next/link';
+import { APP_ROUTES } from '@/common/constants/app-routes';
 import { formatDateTime } from '@/common/utils/format-date';
 import { Card } from '@/shared/ui/card';
 import { AvatarImage } from '@/shared/ui/avatar-image';
@@ -70,6 +71,14 @@ export function ArticleCard({
                         </p>
                     </div>
                 </Link>
+                {article.communityId && (
+                    <Link
+                        href={`${APP_ROUTES.communities}/${article.communityId}`}
+                        className="ml-auto min-w-0 truncate self-center rounded-full border border-[var(--line)] px-3 py-1 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--accent)]"
+                    >
+                        {article.communityName}
+                    </Link>
+                )}
                 <div className="relative" data-news-actions>
                     <button
                         type="button"

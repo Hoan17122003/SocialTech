@@ -26,6 +26,8 @@ export type ArticleComment = {
     isRemoved?: boolean;
     moderationNote?: string | null;
     canAppeal?: boolean;
+    /** The author may change it and send it again. */
+    canResubmit?: boolean;
     isOwn?: boolean;
 };
 
@@ -44,6 +46,7 @@ function fromApi(raw: CommentOfArticleModelView): ArticleComment {
         isRemoved: raw.status === REMOVED,
         moderationNote: raw.moderationNote,
         canAppeal: raw.canAppeal,
+        canResubmit: raw.canResubmit,
         isOwn: raw.isPermissionEdit,
     };
 }
@@ -206,5 +209,11 @@ export function useArticleComments(articleId: number) {
         }
     };
 
-    return { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit };
+    /** Sends a removed comment to the check again with a new text. Throws when the server refuses it. */
+    const resubmit = async (id: ArticleComment['id'], body: string) => {
+        await articlesApi.updateComment(Number(id), body);
+        setComments((current) => current.map((x) => (x.id === id ? { ...x, content: body, isRemoved: false, isPending: true } : x)));
+    };
+
+    return { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit, resubmit };
 }

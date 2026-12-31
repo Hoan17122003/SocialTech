@@ -18,19 +18,21 @@ type Props = {
 export function NewsFilters({ list, onListChange, categories, activeTab, onTabChange }: Props) {
     return (
         <div className="mt-6 space-y-4">
-            <div className="flex flex-wrap gap-5 border-b border-[var(--line)] text-sm font-bold">
-                {LISTS.map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        aria-pressed={list === key}
-                        onClick={() => onListChange(key)}
-                        className={`-mb-px cursor-pointer border-b-2 pb-2.5 transition ${list === key ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]'}`}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
+            {list !== 'Community' && (
+                <div className="flex flex-wrap gap-5 border-b border-[var(--line)] text-sm font-bold">
+                    {LISTS.map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            aria-pressed={list === key}
+                            onClick={() => onListChange(key)}
+                            className={`-mb-px cursor-pointer border-b-2 pb-2.5 transition ${list === key ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]'}`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            )}
             <div className="flex flex-wrap gap-2.5">
                 {categories.map((tab) => (
                     <button

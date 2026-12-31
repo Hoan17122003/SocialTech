@@ -2,17 +2,19 @@
 
 import { useState } from 'react';
 import { ContentDialog } from '@/features/moderation/components/content-dialog';
+import { EditCommentDialog } from './edit-comment-dialog';
 import type { ArticleComment } from './use-article-comments';
 
 type Props = {
     comment: ArticleComment;
     isLocked: boolean;
     onReply: () => void;
+    onResubmit: (id: ArticleComment['id'], body: string) => Promise<void>;
 };
 
 /** The line under a comment: its state for the author, and what the reader can do with it. */
-export function CommentActions({ comment, isLocked, onReply }: Props) {
-    const [dialog, setDialog] = useState<'report' | 'appeal' | null>(null);
+export function CommentActions({ comment, isLocked, onReply, onResubmit }: Props) {
+    const [dialog, setDialog] = useState<'report' | 'appeal' | 'edit' | null>(null);
     const [isAppealed, setIsAppealed] = useState(false);
     const buttonClass = 'cursor-pointer hover:text-[var(--accent)]';
 
@@ -25,6 +27,11 @@ export function CommentActions({ comment, isLocked, onReply }: Props) {
             {comment.isRemoved ? (
                 <p className="text-amber-500">
                     Đã bị gỡ · chỉ bạn thấy{comment.moderationNote && `. Lý do: ${comment.moderationNote}`}{' '}
+                    {comment.canResubmit && !isLocked && (
+                        <button type="button" className="mr-3 cursor-pointer underline" onClick={() => setDialog('edit')}>
+                            Sửa và gửi lại
+                        </button>
+                    )}
                     {isAppealed
                         ? 'Đã gửi khiếu nại.'
                         : comment.canAppeal && (
@@ -47,7 +54,14 @@ export function CommentActions({ comment, isLocked, onReply }: Props) {
                     )}
                 </p>
             )}
-            {dialog && (
+            {dialog === 'edit' && (
+                <EditCommentDialog
+                    content={comment.content}
+                    onClose={() => setDialog(null)}
+                    onSubmit={(body) => onResubmit(comment.id, body)}
+                />
+            )}
+            {dialog && dialog !== 'edit' && (
                 <ContentDialog
                     kind={dialog}
                     target={{ commentId: Number(comment.id) }}
