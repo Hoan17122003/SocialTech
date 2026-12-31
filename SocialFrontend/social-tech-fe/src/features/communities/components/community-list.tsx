@@ -4,19 +4,18 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { APP_ROUTES } from '@/common/constants/app-routes';
-import { ApiError } from '@/common/types/api';
 import { useDebouncedValue } from '@/shared/hooks/use-debounced-value';
 import { Button } from '@/shared/ui/button';
-import { Dialog } from '@/shared/ui/dialog';
-import { Input, Textarea } from '@/shared/ui/field';
-import { FormMessage } from '@/shared/ui/form-message';
+import { Input } from '@/shared/ui/field';
 import { SectionShell } from '@/shared/ui/section-shell';
 import { communitiesApi, type Community } from '../communities-api';
+import { CommunityDialog } from './community-dialog';
 
 const PAGE_SIZE = 20;
 
 /** All communities, with a search and a form for a new one. */
 export function CommunityList() {
+    const router = useRouter();
     const [text, setText] = useState('');
     const searchText = useDebouncedValue(text.trim(), 300);
     const [isCreating, setIsCreating] = useState(false);
@@ -42,7 +41,15 @@ export function CommunityList() {
                 </Button>
             </div>
             <Results key={searchText} text={searchText} />
-            {isCreating && <CreateDialog onClose={() => setIsCreating(false)} />}
+            {isCreating && (
+                <CommunityDialog
+                    onClose={() => setIsCreating(false)}
+                    onSave={async (input) => {
+                        const { data } = await communitiesApi.create(input);
+                        router.push(`${APP_ROUTES.communities}/${data}`);
+                    }}
+                />
+            )}
         </SectionShell>
     );
 }
@@ -88,7 +95,10 @@ function Results({ text }: { text: string }) {
                     <p className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="min-w-0 break-words font-bold">{community.name}</span>
                         <span className="text-xs text-[var(--muted)]">
-                            {community.memberCount} thành viên{community.isMember && ' · Đã tham gia'}
+                            {community.isPrivate && 'Kín · '}
+                            {community.memberCount} thành viên
+                            {community.isMember && ' · Đã tham gia'}
+                            {community.isPending && ' · Đang chờ duyệt'}
                         </span>
                     </p>
                     {community.description && (
@@ -124,55 +134,5 @@ function Results({ text }: { text: string }) {
                 </Button>
             )}
         </div>
-    );
-}
-
-function CreateDialog({ onClose }: { onClose: () => void }) {
-    const router = useRouter();
-    const [name, setName] = useState('');
-    const [description, setDescription] = useState('');
-    const [isSaving, setIsSaving] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-
-    async function handleSubmit(event: React.FormEvent) {
-        event.preventDefault();
-        setError(null);
-        setIsSaving(true);
-        try {
-            const { data } = await communitiesApi.create(name.trim(), description.trim());
-            router.push(`${APP_ROUTES.communities}/${data}`);
-        } catch (cause) {
-            setError(cause instanceof ApiError ? cause.message : 'Không tạo được cộng đồng. Vui lòng thử lại.');
-            setIsSaving(false);
-        }
-    }
-
-    return (
-        <Dialog title="Tạo cộng đồng" onClose={onClose}>
-            <form onSubmit={handleSubmit} className="space-y-4 text-xs font-semibold">
-                <label className="block space-y-1.5">
-                    <span>Tên</span>
-                    <Input
-                        required
-                        minLength={3}
-                        maxLength={120}
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                    />
-                </label>
-                <label className="block space-y-1.5">
-                    <span>Mô tả (không bắt buộc)</span>
-                    <Textarea
-                        maxLength={1000}
-                        value={description}
-                        onChange={(event) => setDescription(event.target.value)}
-                    />
-                </label>
-                {error && <FormMessage type="error" message={error} />}
-                <Button type="submit" className="w-full" disabled={isSaving || name.trim().length < 3}>
-                    {isSaving ? 'Đang tạo...' : 'Tạo'}
-                </Button>
-            </form>
-        </Dialog>
     );
 }

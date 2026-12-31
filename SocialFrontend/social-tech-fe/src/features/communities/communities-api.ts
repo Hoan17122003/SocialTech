@@ -1,5 +1,6 @@
 import type { ApiResponse } from '@/common/types/api';
 import { toQueryString } from '@/common/utils/query-string';
+import type { UserSummary } from '@/features/users/contracts';
 import { httpClient } from '@/shared/api/http-client';
 
 export type Community = {
@@ -8,9 +9,17 @@ export type Community = {
     description: string | null;
     memberCount: number;
     isMember: boolean;
-    /** The creator cannot leave. */
+    /** The creator manages it and cannot leave. */
     isOwner: boolean;
+    /** Only members read the articles. */
+    isPrivate: boolean;
+    /** Asked to join, no answer yet. */
+    isPending: boolean;
 };
+
+export type CommunityInput = Pick<Community, 'name' | 'isPrivate'> & { description: string };
+export type MemberStatus = 'PendingApproval' | 'Active' | 'Banned';
+export type MemberDecision = 'accept' | 'decline' | 'ban' | 'unban';
 
 export const communitiesApi = {
     /** The user's own come first. */
@@ -22,8 +31,23 @@ export const communitiesApi = {
     get(id: number) {
         return httpClient.get<ApiResponse<Community>>(`/api/Community/${id}`);
     },
-    create(name: string, description: string) {
-        return httpClient.post<ApiResponse<number>>('/api/Community', { name, description });
+    create(input: CommunityInput) {
+        return httpClient.post<ApiResponse<number>>('/api/Community', input);
+    },
+    update(id: number, input: CommunityInput) {
+        return httpClient.put(`/api/Community/${id}`, input);
+    },
+    remove(id: number) {
+        return httpClient.delete(`/api/Community/${id}`);
+    },
+    /** For the owner only. */
+    getMembers(id: number, params: { status: MemberStatus; page: number; limit: number }) {
+        return httpClient.get<ApiResponse<UserSummary[]>>(`/api/Community/${id}/members${toQueryString(params)}`, {
+            showGlobalLoading: false,
+        });
+    },
+    decide(id: number, publicId: string, decision: MemberDecision) {
+        return httpClient.post(`/api/Community/${id}/members/${publicId}/${decision}`);
     },
     setMember(id: number, isMember: boolean) {
         const path = `/api/Community/${id}/membership`;

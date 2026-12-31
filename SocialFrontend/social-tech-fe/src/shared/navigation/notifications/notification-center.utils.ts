@@ -23,11 +23,13 @@ function mapNotificationType(value?: string | null): NotificationItem['type'] {
     }
 }
 
-/** About a person, not about an article. */
-const FOLLOW_TITLES: Record<string, string> = {
+/** About a person or community, not about an article. */
+const PEOPLE_TITLES: Record<string, string> = {
     NewFollower: 'Người theo dõi mới',
     FollowRequest: 'Yêu cầu theo dõi',
     FollowAccepted: 'Yêu cầu theo dõi được chấp nhận',
+    CommunityRequest: 'Yêu cầu tham gia cộng đồng',
+    CommunityAccepted: 'Đã vào cộng đồng',
 };
 
 function createNotificationId(value?: string | number) {
@@ -58,16 +60,17 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
         ''
     ).trim();
 
-    if (payload.type && FOLLOW_TITLES[payload.type]) {
+    if (payload.type && PEOPLE_TITLES[payload.type]) {
         return {
             id: createNotificationId(payload.id),
-            title: FOLLOW_TITLES[payload.type],
+            title: PEOPLE_TITLES[payload.type],
             description: rawMessage,
             createdAt: createdAt ?? null,
             isRead: Boolean(payload.isRead),
             type: 'info',
             // Requests are answered on the own profile.
-            href: payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
+            // shortcut: the list, not the community, because notifications do not store its id; add a column when owners have many.
+            href: payload.type.startsWith('Community') ? '/communities' : payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
         };
     }
 
