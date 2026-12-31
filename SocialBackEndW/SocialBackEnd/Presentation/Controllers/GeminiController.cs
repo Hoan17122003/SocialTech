@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Common.DTOs.Ai;
@@ -5,6 +6,8 @@ using SocialBackEnd.Common.Models;
 
 namespace SocialBackEnd.Presentation.Controllers;
 
+// Every answer costs quota.
+[Authorize]
 [Route("api/ai/gemini")]
 [ApiController]
 public sealed class GeminiController : ControllerBase

@@ -32,4 +32,9 @@ public sealed class ApiProtectionTests
         var rule = Assert.Single(typeof(CacheController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>());
         Assert.Equal("Role_Admin", rule.Roles);
     }
+
+    /// <summary>Every AI answer costs quota, so visitors without login get none.</summary>
+    [Fact]
+    public void Ai_needs_a_login()
+        => Assert.NotEmpty(typeof(GeminiController).GetCustomAttributes(typeof(AuthorizeAttribute), true));
 }
