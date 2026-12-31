@@ -145,6 +145,8 @@ flowchart LR
 | `CommentCreated` | Bình luận mới được duyệt | `AnnounceComment` | Fast |
 | `ProfileImageUploaded` | Đổi ảnh đại diện | `CheckProfileImage` | Background |
 | `ChatImagesSent` | Gửi tin có ảnh (ghi outbox **trước** khi ghi tin vào Cassandra) | `CheckChatImages` | Background |
+| `ChatDeleted` | Xóa cộng đồng (cùng transaction) | `PurgeChat`: xóa ảnh, tin và cảm xúc | Background |
+| `ChatSearchCleanup` | Như trên | `RemoveChatFromSearch` | ChatSearch |
 | `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdateInboxPreview`<br/>`IndexChatMessage` | Fast<br/>ChatSearch |
 
 Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
@@ -352,22 +354,26 @@ Code: [Features/Communities](../../SocialBackEnd/Application/Features/Communitie
 |---|---|
 | Tạo, liệt kê, xem | `POST`, `GET /api/Community`, `GET /api/Community/{id}` |
 | Tham gia (hoặc xin tham gia), rời | `PUT`, `DELETE /api/Community/{id}/membership` |
-| Sửa, xóa (người tạo) | `PUT`, `DELETE /api/Community/{id}` |
-| Xem người chờ duyệt, thành viên, người bị cấm (người tạo) | `GET /api/Community/{id}/members?status=PendingApproval\|Active\|Banned` |
-| Duyệt, từ chối, cấm, bỏ cấm (người tạo) | `POST /api/Community/{id}/members/{publicId}/accept\|decline\|ban\|unban` |
+| Sửa (gồm nội quy), xóa (chủ) | `PUT`, `DELETE /api/Community/{id}` |
+| Đọc nội quy | `GET /api/Community/{id}/rules` |
+| Xem người chờ duyệt, thành viên, người bị cấm (quản lý) | `GET /api/Community/{id}/members?status=PendingApproval\|Active\|Banned` |
+| Duyệt, từ chối, cấm, bỏ cấm (quản lý) | `POST /api/Community/{id}/members/{publicId}/accept\|decline\|ban\|unban` |
+| Đặt hoặc thôi quản lý, chuyển quyền sở hữu (chủ) | `POST /api/Community/{id}/members/{publicId}/promote\|demote\|makeowner` |
 | Đọc bài | `GET /api/Article/list/Community?community={id}` |
 | Đăng bài | `POST /api/Article/create` kèm `ComunityId` |
 
 - **Công khai:** ai cũng đọc và tham gia được, nhưng chỉ thành viên được đăng. Bài vẫn qua kiểm duyệt và vẫn xuất hiện ở bảng tin chung.
-- **Kín:** ai cũng tìm thấy tên, nhưng chỉ thành viên đọc được bài, và người tạo duyệt từng người. Bài không lên bảng tin chung và không gửi thông báo hay email cho follower của tác giả. Điều kiện nằm ở [ArticleVisibility.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleVisibility.cs).
+- **Kín:** ai cũng tìm thấy tên, nhưng chỉ thành viên đọc được bài, và người quản lý duyệt từng người. Bài không lên bảng tin chung và không gửi thông báo hay email cho follower của tác giả. Điều kiện nằm ở [ArticleVisibility.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleVisibility.cs).
 - Công khai chuyển thành kín được, nhưng không có chiều ngược lại, vì bài viết cho thành viên sẽ bị lộ.
+- **Vai trò:** mỗi cộng đồng có đúng một chủ. Quản lý chỉ quyết định về thành viên thường; chủ quyết định mọi việc. Quyền đọc từ cột `Role` của bảng thành viên, còn `CreatedByUserId` chỉ là lịch sử. Rời hoặc bị cấm thì mất vai trò.
 - **Cấm:** người bị cấm không đăng, không bình luận và không vào lại được, và mất phòng chat ngay. Ở cộng đồng công khai họ vẫn đọc được bài.
-- **Xóa:** phòng chat và danh sách thành viên mất theo; bài viết thuộc về tác giả nên được giữ. Bài của cộng đồng kín chuyển thành "ẩn", chỉ tác giả thấy.
+- **Xóa:** phòng chat, danh sách thành viên và thông báo liên quan mất theo. Tin chat trong Cassandra, ảnh và chỉ mục tìm kiếm được xóa ở chạy nền; bài viết thuộc về tác giả nên được giữ. Bài của cộng đồng kín chuyển thành "ẩn", chỉ tác giả thấy.
 - Tên được đổi thành `Slug` không dấu và slug là duy nhất, nên "Lập trình" và "lap trinh" không cùng tồn tại.
 - Phòng chat đi theo tư cách thành viên: tham gia là thấy, rời là mất. `ChatAccessPolicy` đã có sẵn luật này.
-- Người tạo không rời được. Khi rời, dòng dữ liệu vẫn còn, nên người bị cấm không thoát lệnh cấm bằng cách rời rồi vào lại.
-- **Giới hạn:** tin chat của cộng đồng đã xóa vẫn nằm trong Cassandra và Elasticsearch, nhưng không ai mở được. Người đang mở sẵn một bài khi bị cấm vẫn nhận bình luận mới của bài đó đến khi rời trang. Thông báo dẫn tới danh sách cộng đồng chứ không tới đúng cộng đồng, vì bảng thông báo không lưu id của nó.
-- **Chưa có:** người quản lý phụ, chuyển quyền sở hữu, nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
+- Chủ phải chuyển quyền sở hữu rồi mới rời được. Khi rời, dòng dữ liệu vẫn còn, nên người bị cấm không thoát lệnh cấm bằng cách rời rồi vào lại.
+- **Bình luận trực tiếp:** với bài mà không phải ai cũng đọc được, SignalR chỉ gửi id. Trình duyệt hỏi lại API, nơi quyền được kiểm tra. Vì vậy người vừa bị cấm không nhận được nội dung mới dù trang còn mở.
+- **Giới hạn:** tin nhắn được gửi đúng khoảnh khắc cộng đồng bị xóa có thể còn sót trong Cassandra, nhưng không ai mở được.
+- **Chưa có:** quản lý gỡ bài khỏi cộng đồng, giải thích dài cho từng điều nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
 
 ## 6. Chạy nhiều server
 

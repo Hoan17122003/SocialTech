@@ -1,6 +1,6 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 22 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 23 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
 2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 đến 20 từ các commit sau đó).
@@ -36,6 +36,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [20](#bài-20) | Health check, cảnh báo, thu hồi token | Việc nền hỏng mà không ai biết |
 | [21](#bài-21) | Open/closed, invariant trong entity | Thêm chức năng mà ít sửa code cũ |
 | [22](#bài-22) | State machine, optimistic concurrency | Dữ liệu kín rò ra bằng nhiều đường |
+| [23](#bài-23) | Thin event, một nguồn sự thật, dọn dẹp qua outbox | Quyền mất đi khi trang vẫn đang mở |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -1346,9 +1347,10 @@ Vì sao rời mà không xóa dòng? Nếu xóa, người bị cấm chỉ cần
 | Thông báo và email cho follower | Bộ lọc riêng, vì follower của tác giả chưa chắc là thành viên |
 | Thông báo "có người trả lời bạn" | Hỏi `IsVisibleAsync` trước khi gửi, vì người nhận có thể đã rời |
 | Chuyển kín thành công khai | Entity từ chối |
+| Trang đang mở khi quyền mất đi | [Bài 23](#bài-23) |
 | Xóa cộng đồng | Bài được ẩn **trước khi** bỏ `CommunityId` |
 
-Hai dòng cuối dễ quên nhất: không ai "đọc" bài cả, nhưng dữ liệu đổi trạng thái và bài thành công khai.
+Chuyển công khai và xóa là hai dòng dễ quên nhất: không ai "đọc" bài cả, nhưng dữ liệu đổi trạng thái và bài thành công khai.
 
 ### 22.1. Thêm vào một chỗ, mọi nơi cùng đúng
 
@@ -1415,6 +1417,67 @@ Bài học: database trong bộ nhớ giúp test nhanh, nhưng không thay đư�
 - Hai người cùng thao tác thì người sau nhận lỗi 409 và phải tải lại, thay vì hệ thống tự đoán ý.
 
 **Keyword:** state machine, optimistic concurrency, compare-and-swap, information leak, fail closed
+
+---
+
+<a id="bài-23"></a>
+
+## Bài 23. Quyền thay đổi sau khi đã mở cửa
+
+**Vấn đề.** Kiểm tra quyền lúc vào là chưa đủ. Quyền có thể mất trong khi kết nối vẫn mở, vai trò có thể đổi chủ, và dữ liệu có thể nằm ở nơi mà lệnh xóa không với tới.
+
+### 23.1. Gửi tín hiệu, không gửi nội dung
+
+Người đọc mở một bài trong cộng đồng kín. Hub kiểm tra quyền rồi cho vào nhóm SignalR. Mười phút sau người đó bị cấm, nhưng vẫn ở trong nhóm và nhận mọi bình luận mới.
+
+**Suy nghĩ.** Có hai hướng:
+
+1. *Đuổi người đó khỏi nhóm.* Phải biết họ có những kết nối nào, ở server nào, đang mở bài nào. Và phải nhớ làm ở **mọi** nơi khiến quyền mất đi: bị cấm, tự rời, bỏ theo dõi tài khoản riêng tư, cộng đồng chuyển thành kín.
+2. *Không gửi nội dung nữa.* Chỉ gửi "có bình luận mới, id 42". Trình duyệt hỏi lại API, và API vốn đã kiểm tra quyền.
+
+Hướng 2 đúng với mọi lý do mất quyền, kể cả lý do sẽ được thêm sau này.
+
+**Trước:** gửi tên người viết và nội dung cho cả nhóm.
+
+**Sau** ([AnnounceComment.cs](../../SocialBackEnd/Application/Features/Comments/EventHandlers/AnnounceComment.cs)):
+
+```csharp
+// user 0 is nobody
+if (!await articles.IsVisibleAsync(comment.ArticleId, viewerId: 0, cancellationToken))
+{
+    await realtime.SendToPostAsync(..., new { id, postId, isRestricted = true }, ...);
+    return;
+}
+```
+
+Câu hỏi "ai cũng đọc được không?" chính là "một người không có quan hệ gì có đọc được không?", nên dùng lại `VisibleTo` với người xem số 0.
+
+**Đánh đổi.** Mỗi người đang mở bài kín gọi thêm một request cho mỗi bình luận. Bài công khai có nhiều người xem hơn thì vẫn được gửi thẳng nội dung.
+
+### 23.2. Một sự thật, một nơi lưu
+
+Bản đầu nhận ra chủ cộng đồng bằng `CreatedByUserId`, trong khi bảng thành viên cũng có `Role = Owner`. Khi chưa chuyển nhượng được thì hai nơi luôn khớp. Thêm chuyển quyền là phải sửa cả hai, và quên một nơi là có hai chủ.
+
+Giờ chỉ `Role` quyết định; `CreatedByUserId` là lịch sử. Chuyển quyền đổi hai dòng trong một lần lưu ([CommunityMembership.cs](../../SocialBackEnd/Domain/Entities/CommunityMembership.cs)):
+
+```csharp
+Role = CommunityMemberRole.Moderator;
+heir.Role = CommunityMemberRole.Owner;
+```
+
+`Role` cũng là concurrency token như ở [bài 22](#bài-22). Chuyển cho hai người cùng lúc thì lần sau thấy mình không còn là chủ và nhận lỗi 409. Test `Double_handover_has_one_winner` dựng đúng tình huống đó.
+
+### 23.3. Xóa ở nhiều kho dữ liệu
+
+Cộng đồng nằm ở MySQL, tin chat ở Cassandra, ảnh ở MinIO, chỉ mục ở Elasticsearch. Không có transaction nào bao được cả bốn. Outbox ([bài 6](#bài-6)) giải quyết: lệnh dọn dẹp được ghi **cùng transaction** với lệnh xóa.
+
+- **Thứ tự quan trọng:** xóa ảnh trước, xóa tin sau. Tên tệp ảnh chỉ có trong tin nhắn; xóa tin trước rồi server chết thì không ai còn biết phải xóa tệp nào.
+- **Chạy lại được:** xóa thứ đã xóa thì không sao.
+- **Hai sự kiện thay vì một:** Elasticsearch ngừng thì làn của nó đứng đợi. Gộp chung thì kiểm duyệt và quét virus cũng phải đợi theo ([bài 9](#bài-9)).
+
+**Đánh đổi.** Dữ liệu biến mất sau khoảng một giây chứ không phải ngay lập tức. Người dùng không thấy khác biệt, vì phòng chat đã mất trong MySQL ngay từ đầu.
+
+**Keyword:** thin event, claim check, revocation, single source of truth, eventual consistency, saga
 
 ---
 
