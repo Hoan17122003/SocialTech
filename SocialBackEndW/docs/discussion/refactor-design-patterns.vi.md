@@ -1477,28 +1477,32 @@ Cộng đồng nằm ở MySQL, tin chat ở Cassandra, ảnh ở MinIO, chỉ m
 
 **Đánh đổi.** Dữ liệu biến mất sau khoảng một giây chứ không phải ngay lập tức. Người dùng không thấy khác biệt, vì phòng chat đã mất trong MySQL ngay từ đầu.
 
-### 23.4. Tin nhắn đến sau khi đã dọn
+### 23.4. Dữ liệu được ghi sau khi đã dọn
 
 Người gửi được kiểm tra quyền, rồi cộng đồng bị xóa và dọn xong, rồi tin mới được ghi vào Cassandra. Không còn ai biết để xóa tin đó.
 
-**Suy nghĩ.** Có hai chỗ để kiểm tra lại:
+**Suy nghĩ.** Có ba cách:
 
-1. *Ngay sau khi ghi, trên đường gửi tin.* Đúng, nhưng mọi tin nhắn phải trả thêm một câu truy vấn cho một chuyện hầu như không xảy ra.
-2. *Ở làn nền.* Mỗi tin vốn đã đi qua `UpdateInboxPreview`, và handler này cập nhật dòng phòng chat trong MySQL. Cập nhật được một dòng nghĩa là phòng chat còn. Chỉ khi không cập nhật được dòng nào mới cần hỏi thêm.
+1. *Kiểm tra lại ngay sau khi ghi.* Mọi tin nhắn phải trả thêm một câu truy vấn cho một chuyện hầu như không xảy ra.
+2. *Kiểm tra ở làn nền khi nhận sự kiện của tin.* Không làm chậm việc gửi. Đây là bản đầu tiên của dự án, và nó còn hai lỗ: cảm xúc không phát sự kiện nào, và server có thể sập sau khi ghi tin nhưng trước khi phát sự kiện.
+3. *Dọn lần nữa sau 10 phút.* Sau khi phòng chat bị xóa, mọi request mới đều bị từ chối. Chỉ những request đang chạy dở mới ghi được, và chúng xong trong vài giây. Mười phút sau thì mọi thứ đã nằm yên.
 
-**Sau** ([UpdateInboxPreview.cs](../../SocialBackEnd/Application/Features/Chat/EventHandlers/UpdateInboxPreview.cs)):
+Cách 3 không cần biết **cái gì** được ghi muộn hay **vì sao**, nên bao trùm cả hai lỗ. Cách 2 trở thành thừa và đã được bỏ.
+
+**Sau** ([ManageCommunity.cs](../../SocialBackEnd/Application/Features/Communities/Commands/ManageCommunity.cs)):
 
 ```csharp
-if (isUpdated) return;
-...
-if (await conversations.ExistsAsync(message.ConversationKey, cancellationToken)) return;
-outbox.Add(message.SenderUserId, new ChatDeletedIntegrationEvent(message.ConversationKey));
-outbox.Add(message.SenderUserId, new ChatSearchCleanupIntegrationEvent(message.ConversationKey));
+foreach (var chat in await communities.DeleteAsync(community.Id, cancellationToken))
+foreach (var delay in new[] { TimeSpan.Zero, SecondCleanup })
+{
+    outbox.Add(community.Id, new ChatDeletedIntegrationEvent(chat), delay);
+    outbox.Add(community.Id, new ChatSearchCleanupIntegrationEvent(chat), delay);
+}
 ```
 
-Không có code dọn dẹp mới: hai sự kiện cũ chạy lại được nhiều lần, nên chỉ cần phát lại.
+**Vì sao hẹn trong outbox mà không dùng `Task.Delay`?** Server khởi động lại thì `Task.Delay` mất, còn dòng trong MySQL thì không. Lịch hẹn cũng được ghi cùng transaction với lệnh xóa.
 
-**Đánh đổi.** Tin sót tồn tại thêm vài giây. Nếu server sập ngay giữa lúc ghi Cassandra và lúc phát sự kiện thì tin vẫn sót, vì sự kiện chat không đi qua outbox để giữ tốc độ gửi.
+**Đánh đổi.** Dữ liệu ghi muộn tồn tại tới khoảng 10 phút, dù không ai xem được. Và cách này dựa vào giả định "không request nào chạy quá 10 phút", chứ không phải một bảo đảm tuyệt đối.
 
 ### 23.5. Một quy tắc, hai đường vào
 
@@ -1506,7 +1510,7 @@ Gỡ một bài khỏi cộng đồng và xóa cả cộng đồng có cùng câ
 
 Vì vậy [CommunityRepository.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/CommunityRepository.cs) chỉ có một hàm `ReleaseAsync(articles, ...)`; hai đường vào chỉ khác nhau ở tập bài được truyền vào. Khi gom lại, một lỗ hổng cũ lộ ra: bài **bị khóa** cũng được chuyển thành "ẩn", mà bài ẩn thì tác giả sửa và đăng lại được. Sửa một chỗ là cả hai đường cùng đúng.
 
-**Keyword:** thin event, claim check, revocation, single source of truth, eventual consistency, compensating action, idempotency
+**Keyword:** thin event, claim check, revocation, single source of truth, eventual consistency, compensating action, idempotency, delayed message, grace period
 
 ---
 

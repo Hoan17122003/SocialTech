@@ -151,6 +151,8 @@ flowchart LR
 
 Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
 
+**Hẹn giờ.** `outbox.Add(..., delay)` ghi thời điểm đến hạn vào `CreatedAtUtc`; relay bỏ qua dòng chưa đến hạn. Lịch hẹn nằm trong MySQL nên không mất khi server khởi động lại.
+
 **Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Riêng `ServiceUnavailableException` (server cần dùng đang ngừng) thì consumer chờ và đọc lại tin đó, không đưa vào dead-letter; hiện chỉ Elasticsearch báo lỗi này.
 
 **Dead-letter.** Sau khi sửa nguyên nhân, admin gọi `POST api/DeadLetter/replay` để xử lý lại. Kafka mặc định chỉ giữ tin 7 ngày. Có tin trong dead-letter thì mọi admin nhận thông báo trong app, nhắc lại mỗi giờ.
@@ -375,8 +377,7 @@ Code: [Features/Communities](../../SocialBackEnd/Application/Features/Communitie
 - Phòng chat đi theo tư cách thành viên: tham gia là thấy, rời là mất. `ChatAccessPolicy` đã có sẵn luật này.
 - Chủ phải chuyển quyền sở hữu rồi mới rời được. Khi rời, dòng dữ liệu vẫn còn, nên người bị cấm không thoát lệnh cấm bằng cách rời rồi vào lại.
 - **Bình luận trực tiếp:** với bài mà không phải ai cũng đọc được, SignalR chỉ gửi id. Trình duyệt hỏi lại API, nơi quyền được kiểm tra. Vì vậy người vừa bị cấm không nhận được nội dung mới dù trang còn mở.
-- **Tin gửi đúng lúc xóa:** có thể được ghi sau khi `PurgeChat` đã chạy. `UpdateInboxPreview` thấy phòng chat không còn thì phát lại hai sự kiện dọn dẹp.
-- **Giới hạn:** cảm xúc thả vào tin nhắn đúng khoảnh khắc đó không phát sự kiện nào, nên có thể còn sót một dòng trong Cassandra. Không ai xem được dòng này.
+- **Ghi muộn:** tin nhắn hoặc cảm xúc được gửi đúng lúc xóa có thể được ghi sau khi đã dọn, kể cả khi server sập ngay sau đó. Vì vậy lệnh xóa hẹn sẵn lượt dọn thứ hai sau 10 phút trong outbox.
 - **Chưa có:** giải thích dài cho từng điều nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
 
 ## 6. Chạy nhiều server
