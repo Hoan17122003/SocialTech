@@ -5,7 +5,9 @@ import { usePathname, useRouter } from 'next/navigation';
 import { APP_ROUTES } from '@/common/constants/app-routes';
 import { browserStorage } from '@/common/utils/browser-storage';
 import { useAuth } from '@/providers/auth-provider';
+import { refreshAccessToken } from '@/shared/api/http-client';
 import { createNotificationHubConnection } from '@/shared/api/realtime-client';
+import { tokenStorage } from '@/shared/api/token-storage';
 import type {
     NotificationItem,
     SignalRNotificationPayload,
@@ -129,7 +131,7 @@ export function useNotificationCenter() {
             loadNotifications().catch((error) => console.warn('Notifications could not be reloaded.', error));
         });
 
-        async function startConnection(hubConnection: NotificationHubConnection) {
+        async function startConnection(hubConnection: NotificationHubConnection, isRetry = false) {
             try {
                 await hubConnection.start();
                 hasStarted = true;
@@ -139,6 +141,11 @@ export function useNotificationCenter() {
                 console.error('Failed to connect to notification hub.', error);
                 const errorStr = String(error);
                 if (errorStr.includes('401') || errorStr.includes('Unauthorized')) {
+                    if (isDisposed) return;
+                    const token = isRetry ? null : await refreshAccessToken(tokenStorage.get()).catch(() => null);
+                    if (token && !isDisposed) return startConnection(hubConnection, true);
+                    // The token is only gone when the server ended the session; anything else is a passing problem.
+                    if (tokenStorage.get()) return;
                     try {
                         await logout();
                     } finally {

@@ -51,6 +51,11 @@ function normalizeClaimValue(value: unknown) {
     return [];
 }
 
+export function isAccessTokenExpired(accessToken: string | null) {
+    const expiresAt = accessToken ? readPayload(accessToken)?.exp : null;
+    return typeof expiresAt === 'number' && expiresAt * 1000 <= Date.now();
+}
+
 export function getRolesFromAccessToken(accessToken: string | null | undefined) {
     if (!accessToken) {
         return [] as string[];
