@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
 import type { BasicArticle, Reaction } from '@/features/articles/contracts';
 import { getArticleCategory } from '../utils/article.utils';
@@ -9,7 +10,7 @@ type Options = {
 
 export function useNewsInteractions({ setArticles }: Options) {
     const [openMenuArticleId, setOpenMenuArticleId] = useState<number | null>(null);
-    const [savedArticleIds, setSavedArticleIds] = useState<number[]>([]);
+    const [reportArticleId, setReportArticleId] = useState<number | null>(null);
     const [hiddenArticleIds, setHiddenArticleIds] = useState<number[]>([]);
     const [commentArticleId, setCommentArticleId] = useState<number | null>(null);
     const [deletingArticleId, setDeletingArticleId] = useState<number | null>(null);
@@ -82,10 +83,20 @@ export function useNewsInteractions({ setArticles }: Options) {
         noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2600);
     };
 
-    const toggleSaveArticle = (articleId: number) => {
-        setSavedArticleIds((current) => current.includes(articleId) ? current.filter((id) => id !== articleId) : [...current, articleId]);
+    /** Shows the choice at once and takes it back if the server refuses it. */
+    const toggleSaveArticle = async (article: BasicArticle) => {
         setOpenMenuArticleId(null);
-        showNotice(savedArticleIds.includes(articleId) ? 'Đã bỏ lưu bài viết.' : 'Đã lưu bài viết vào danh sách.');
+        const show = (isSaved: boolean) =>
+            setArticles((current) => current.map((item) => (item.id === article.id ? { ...item, isSaved } : item)));
+        show(!article.isSaved);
+        try {
+            await articlesApi.setSaved(article.id, !article.isSaved);
+            showNotice(article.isSaved ? 'Đã bỏ lưu bài viết.' : 'Đã lưu. Xem lại ở mục "Đã lưu".');
+        } catch (err) {
+            console.error('Failed to save the article:', err);
+            show(article.isSaved);
+            showNotice('Không thể lưu bài viết. Vui lòng thử lại.');
+        }
     };
 
     const hideSimilarArticle = (article: BasicArticle) => {
@@ -104,7 +115,7 @@ export function useNewsInteractions({ setArticles }: Options) {
             showNotice('Đã xóa bài viết.');
         } catch (err) {
             console.error('Failed to delete article:', err);
-            showNotice('Không thể xóa bài viết. Vui lòng thử lại.');
+            showNotice(err instanceof ApiError ? err.message : 'Không thể xóa bài viết. Vui lòng thử lại.');
         } finally {
             setDeletingArticleId(null);
         }
@@ -112,7 +123,8 @@ export function useNewsInteractions({ setArticles }: Options) {
 
     return {
         openMenuArticleId,
-        savedArticleIds,
+        reportArticleId,
+        setReportArticleId,
         hiddenArticleIds,
         commentArticleId,
         deletingArticleId,

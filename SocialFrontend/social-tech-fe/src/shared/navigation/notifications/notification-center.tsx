@@ -10,6 +10,8 @@ export function NotificationCenter() {
         displayNotifications,
         dismissToast,
         handleClearAll,
+        handleLoadOlder,
+        hasOlder,
         handleMarkAllRead,
         handleNotificationClick,
         handleNotificationPanelToggle,
@@ -38,6 +40,8 @@ export function NotificationCenter() {
                 />
                 <NotificationPanel
                     isOpen={isNotifOpen}
+                    hasOlder={hasOlder}
+                    onLoadOlder={() => void handleLoadOlder()}
                     items={displayNotifications}
                     onClearAll={() => void handleClearAll()}
                     onItemClick={handleNotificationClick}

@@ -1,15 +1,14 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { chatApi, getChatError } from '@/features/chat/chat-api';
 import { ChatAvatar } from '@/features/chat/components/chat-avatar';
-import { IconButton } from '@/features/chat/components/chat-icon';
 import { useCandidates } from '@/features/chat/components/conversation-list';
 import type { ChatCandidate, ChatMember, Conversation } from '@/features/chat/contracts';
 import { CONVERSATION_KIND } from '@/features/chat/contracts';
 import { useChat } from '@/providers/chat-provider';
+import { Dialog } from '@/shared/ui/dialog';
 
 const fieldClass =
     'w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]';
@@ -18,36 +17,6 @@ const primaryClass =
 
 const secondaryClass =
     'cursor-pointer rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40';
-
-/** Native modal dialog: the browser provides focus trapping, Escape and the backdrop. */
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-    const ref = useRef<HTMLDialogElement>(null);
-    useEffect(() => {
-        const dialog = ref.current;
-        dialog?.showModal();
-        return () => dialog?.close();
-    }, []);
-
-    return (
-        <dialog
-            ref={ref}
-            onCancel={onClose}
-            // Escape and Ctrl+F typed here must not also reach the chat panel or the popover behind it.
-            onKeyDown={(event) => {
-                event.stopPropagation();
-                event.nativeEvent.stopImmediatePropagation();
-            }}
-            aria-label={title}
-            className="m-auto max-h-[85vh] w-[min(26rem,92vw)] overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--background-soft)] p-5 text-[var(--foreground)] shadow-2xl backdrop:bg-black/50"
-        >
-            <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-lg font-bold">{title}</h2>
-                <IconButton icon="close" label="Đóng" onClick={onClose} />
-            </div>
-            {children}
-        </dialog>
-    );
-}
 
 type MemberPickerProps = {
     selected: ChatCandidate[];

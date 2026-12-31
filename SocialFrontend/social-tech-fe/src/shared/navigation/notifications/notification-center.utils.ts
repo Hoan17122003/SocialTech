@@ -7,6 +7,7 @@ function mapNotificationType(value?: string | null): NotificationItem['type'] {
         case 'warning':
         case 'warn':
         case 'contentrejected':
+        case 'moderationdecision':
             return 'warning';
         case 'comment':
         case 'comment-reply':
@@ -21,6 +22,13 @@ function mapNotificationType(value?: string | null): NotificationItem['type'] {
             return 'info';
     }
 }
+
+/** About a person, not about an article. */
+const FOLLOW_TITLES: Record<string, string> = {
+    NewFollower: 'Người theo dõi mới',
+    FollowRequest: 'Yêu cầu theo dõi',
+    FollowAccepted: 'Yêu cầu theo dõi được chấp nhận',
+};
 
 function createNotificationId(value?: string | number) {
     if (value !== undefined && value !== null) {
@@ -50,6 +58,19 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
         ''
     ).trim();
 
+    if (payload.type && FOLLOW_TITLES[payload.type]) {
+        return {
+            id: createNotificationId(payload.id),
+            title: FOLLOW_TITLES[payload.type],
+            description: rawMessage,
+            createdAt: createdAt ?? null,
+            isRead: Boolean(payload.isRead),
+            type: 'info',
+            // Requests are answered on the own profile.
+            href: payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
+        };
+    }
+
     if (payload.postId) {
         const type = mapNotificationType(payload.type);
         const title =
@@ -57,6 +78,8 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
                 ? 'Phản hồi bình luận'
                 : payload.type === 'ContentRejected'
                   ? 'Nội dung không được duyệt'
+                  : payload.type === 'ModerationDecision'
+                    ? 'Quyết định kiểm duyệt'
                   : type === 'comment'
                     ? 'Bình luận mới'
                     : 'Bài viết mới';

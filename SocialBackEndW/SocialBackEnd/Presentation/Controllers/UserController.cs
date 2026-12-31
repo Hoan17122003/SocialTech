@@ -21,7 +21,7 @@ public sealed class UserController : ControllerBase
         [FromBody] RequestCreateAccount request, [FromServices] ICommandHandler<CreateUserCommand, Unit> handler, CancellationToken cancellationToken)
     {
         await handler.HandleAsync(new CreateUserCommand(request), cancellationToken);
-        return Ok(ApiResponse<int>.Ok(1, "Tạo tài khoản thành công"));
+        return Ok(ApiResponse<int>.Ok(1, "Tạo tài khoản thành công. Hãy mở email để xác minh trước khi đăng nhập."));
     }
 
     [HttpPost("request-forget_password")]

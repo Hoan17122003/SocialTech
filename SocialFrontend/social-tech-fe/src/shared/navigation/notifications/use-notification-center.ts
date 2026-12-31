@@ -18,6 +18,9 @@ import { toNotificationItem } from '@/shared/navigation/notifications/notificati
 // Earlier versions kept the list here, where the next user of the browser could read it.
 const OLD_STORAGE_KEY = 'social-tech.notifications';
 
+/** What the server sends at once. */
+const PAGE_SIZE = 50;
+
 type NotificationHubConnection = ReturnType<typeof createNotificationHubConnection>;
 
 export function useNotificationCenter() {
@@ -26,6 +29,7 @@ export function useNotificationCenter() {
     const router = useRouter();
     const { accessToken, isHydrated, logout } = useAuth();
     const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+    const [hasOlder, setHasOlder] = useState(false);
     const [toastNotifications, setToastNotifications] = useState<ToastNotification[]>([]);
     const [isNotifOpen, setIsNotifOpen] = useState(false);
     const notifRef = useRef<HTMLDivElement>(null);
@@ -124,7 +128,9 @@ export function useNotificationCenter() {
 
         const loadNotifications = async () => {
             const items = (await connection.invoke('GetMyNotifications')) as SignalRNotificationPayload[];
-            if (!isDisposed) setNotifications(items.map(toNotificationItem));
+            if (isDisposed) return;
+            setNotifications(items.map(toNotificationItem));
+            setHasOlder(items.length === PAGE_SIZE);
         };
         // Whatever was sent while the connection was down is only on the server.
         connection.onreconnected(() => {
@@ -226,8 +232,24 @@ export function useNotificationCenter() {
         try {
             await connection.invoke('ClearMyNotifications');
             setNotifications([]);
+            setHasOlder(false);
         } catch (error) {
             console.error('Failed to clear notifications.', error);
+        }
+    };
+
+    const handleLoadOlder = async () => {
+        const oldestId = Math.min(...notifications.map((item) => Number(item.id)));
+        try {
+            const items = (await connectionRef.current?.invoke('GetOlderNotifications', oldestId)) as
+                | SignalRNotificationPayload[]
+                | undefined;
+            if (!items) return;
+            const older = items.map(toNotificationItem);
+            setNotifications((current) => [...current, ...older.filter((x) => !current.some((y) => y.id === x.id))]);
+            setHasOlder(items.length === PAGE_SIZE);
+        } catch (error) {
+            console.error('Failed to load older notifications.', error);
         }
     };
 
@@ -249,6 +271,8 @@ export function useNotificationCenter() {
         displayNotifications,
         dismissToast,
         handleClearAll,
+        handleLoadOlder,
+        hasOlder,
         handleMarkAllRead,
         handleNotificationClick,
         handleNotificationPanelToggle,

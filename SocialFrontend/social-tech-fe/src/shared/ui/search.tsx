@@ -130,7 +130,14 @@ export function Search({
                                 return (
                                     <li key={String(item.id)} className="hover:bg-[rgba(24,35,47,0.04)]">
                                         {item.href ? (
-                                            <Link href={item.href} className="block">
+                                            <Link
+                                                href={item.href}
+                                                className="block"
+                                                onClick={() => {
+                                                    setQuery('');
+                                                    setItems([]);
+                                                }}
+                                            >
                                                 {content}
                                             </Link>
                                         ) : (

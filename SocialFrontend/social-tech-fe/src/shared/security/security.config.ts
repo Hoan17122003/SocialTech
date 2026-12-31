@@ -5,6 +5,7 @@ export const APP_ROLES = {
     admin: 'Role_Admin',
     lover: 'Role_Lover',
     member: 'Role_Member',
+    moderator: 'Role_Moderator',
 } as const;
 
 const publicAccess = { auth: false } as const;
@@ -20,6 +21,11 @@ export const ROUTE_SECURITY_RULES: SecurityRule[] = [
         authentication: { auth: false, guestOnly: true, redirectTo: APP_ROUTES.dashboard },
     },
     { endpoint: '/forgetpassword-validate/:token', authentication: publicAccess },
+    { endpoint: '/verify-email/:token', authentication: publicAccess },
+    {
+        endpoint: APP_ROUTES.moderation,
+        authentication: { ...authenticatedAccess, roles: [APP_ROLES.moderator, APP_ROLES.admin] },
+    },
     { endpoint: APP_ROUTES.dashboard, authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.createArticle, authentication: authenticatedAccess },
     { endpoint: '/articles/:id', authentication: authenticatedAccess },
@@ -42,10 +48,13 @@ export const API_SECURITY_RULES: SecurityRule[] = [
     { endpoint: '/api/User/create', authentication: publicAccess },
     { endpoint: '/api/User/request-forget_password', authentication: publicAccess },
     { endpoint: '/api/User/reset_password', authentication: publicAccess },
+    { endpoint: '/api/User/verify-email', authentication: publicAccess },
+    { endpoint: '/api/User/resend-verification', authentication: publicAccess },
     { endpoint: '/api/Auth/logout', authentication: authenticatedAccess },
     { endpoint: '/api/User/**', authentication: authenticatedAccess },
     { endpoint: '/api/Article/**', authentication: authenticatedAccess },
     { endpoint: '/api/Chat/**', authentication: authenticatedAccess },
+    { endpoint: '/api/Moderation/**', authentication: authenticatedAccess },
 
     // tạm thời tắt bảo mật cho api này
     { endpoint: '/api/lover/features-hand', authentication: publicAccess },

@@ -1,8 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { APP_ROUTES } from '@/common/constants/app-routes';
+import { ContentDialog } from '@/features/moderation/components/content-dialog';
 import { SectionShell } from '@/shared/ui/section-shell';
-import { useNewsFeed } from './news-composer/hooks/useNewsFeed';
+import { useNewsFeed, type NewsList } from './news-composer/hooks/useNewsFeed';
 import { useNewsInteractions } from './news-composer/hooks/useNewsInteractions';
 import { NEWS_CATEGORIES } from './news-composer/constants';
 import { filterNewsArticles } from './news-composer/utils/filter.utils';
@@ -11,30 +14,57 @@ import { NewsFilters } from './news-composer/ui/NewsFilters';
 import { NewsNotice } from './news-composer/ui/NewsNotice';
 import { NewsEmptyState, NewsError, NewsLoading } from './news-composer/ui/NewsState';
 
-export function NewComposer() {
-    const { articles, setArticles, loading, loadFailed, reload, hasMore, loadingMore, loadMoreFailed, loadMore } = useNewsFeed();
+/** The articles page. With a search text from the header it shows what was found instead of the feed. */
+export function NewComposer({ searchText = '' }: { searchText?: string }) {
+    const router = useRouter();
+    const [list, setList] = useState<NewsList>('Latest');
+    const shownList = searchText ? 'Search' : list;
+
+    return (
+        <NewsPageContent
+            key={`${shownList}:${searchText}`}
+            list={shownList}
+            searchText={searchText}
+            onListChange={(next) => {
+                setList(next);
+                if (searchText) router.push(APP_ROUTES.news);
+            }}
+        />
+    );
+}
+
+type ContentProps = { list: NewsList; searchText: string; onListChange: (list: NewsList) => void };
+
+function NewsPageContent({ list, searchText, onListChange }: ContentProps) {
+    const { articles, setArticles, loading, loadFailed, reload, hasMore, loadingMore, loadMoreFailed, loadMore } = useNewsFeed(list, searchText);
     const [activeTab, setActiveTab] = useState('All');
-    const [searchQuery, setSearchQuery] = useState('');
     const interactions = useNewsInteractions({ setArticles });
     const filteredArticles = useMemo(
-        () => filterNewsArticles(articles, activeTab, searchQuery, interactions.hiddenArticleIds),
-        [activeTab, articles, interactions.hiddenArticleIds, searchQuery],
+        () => filterNewsArticles(articles, activeTab, interactions.hiddenArticleIds),
+        [activeTab, articles, interactions.hiddenArticleIds],
     );
 
     return (
         <div className="relative min-h-screen py-6 text-[var(--foreground)]">
             <NewsNotice message={interactions.notice} />
+            {interactions.reportArticleId && (
+                <ContentDialog
+                    kind="report"
+                    target={{ articleId: interactions.reportArticleId }}
+                    onClose={() => interactions.setReportArticleId(null)}
+                />
+            )}
             <SectionShell
                 eyebrow=""
-                title="News"
+                title={searchText ? `Kết quả cho "${searchText}"` : 'News'}
                 description=""
             >
                 <NewsFilters
                     categories={NEWS_CATEGORIES as unknown as string[]}
                     activeTab={activeTab}
-                    searchQuery={searchQuery}
                     onTabChange={setActiveTab}
-                    onSearchChange={setSearchQuery}
+                    list={list}
+                    onListChange={onListChange}
                 />
                 {loading ? (
                     <NewsLoading />
@@ -47,7 +77,6 @@ export function NewComposer() {
                         articles={filteredArticles}
                         cardProps={{
                             openMenuArticleId: interactions.openMenuArticleId,
-                            savedArticleIds: interactions.savedArticleIds,
                             commentArticleId: interactions.commentArticleId,
                             deletingArticleId: interactions.deletingArticleId,
                             openReactionArticleId: interactions.openReactionArticleId,
@@ -55,7 +84,11 @@ export function NewComposer() {
                                 interactions.setOpenMenuArticleId((current) =>
                                     current === articleId ? null : articleId,
                                 ),
-                            onToggleSave: interactions.toggleSaveArticle,
+                            onToggleSave: (article) => void interactions.toggleSaveArticle(article),
+                            onReport: (articleId) => {
+                                interactions.setOpenMenuArticleId(null);
+                                interactions.setReportArticleId(articleId);
+                            },
                             onHideSimilar: interactions.hideSimilarArticle,
                             onDelete: (article) => void interactions.deleteArticle(article),
                             onOpenReactionPicker: interactions.openReactionPicker,

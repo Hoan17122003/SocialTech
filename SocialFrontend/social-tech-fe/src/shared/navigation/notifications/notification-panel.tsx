@@ -4,6 +4,8 @@ import { NotificationListItem } from '@/shared/navigation/notifications/notifica
 type NotificationPanelProps = {
     items: NotificationItem[];
     isOpen: boolean;
+    hasOlder: boolean;
+    onLoadOlder: () => void;
     onClearAll: () => void;
     onItemClick: (item: NotificationItem) => void;
     onMarkAllRead: () => void;
@@ -13,6 +15,8 @@ type NotificationPanelProps = {
 
 export function NotificationPanel({
     isOpen,
+    hasOlder,
+    onLoadOlder,
     items,
     onClearAll,
     onItemClick,
@@ -88,6 +92,15 @@ export function NotificationPanel({
                             onMarkRead={onMarkRead}
                         />
                     ))
+                )}
+                {hasOlder && (
+                    <button
+                        type="button"
+                        onClick={onLoadOlder}
+                        className="w-full cursor-pointer py-3 text-xs font-semibold text-[var(--accent)] hover:underline"
+                    >
+                        Tải thêm
+                    </button>
                 )}
             </div>
         </div>

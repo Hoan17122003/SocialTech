@@ -23,6 +23,7 @@ export function LoginForm() {
     const [password, setPassword] = useState('Password!12345');
     const [status, setStatus] = useState<string | null>(null);
     const [errorLogin, setErrorLogin] = useState<string | null>(null);
+    const [isUnverified, setIsUnverified] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
     const [forgotPasswordEmail, setForgotPasswordEmail] = useState('demo@socialtech.local');
@@ -82,6 +83,7 @@ export function LoginForm() {
         event.preventDefault();
         setStatus(null);
         setErrorLogin(null);
+        setIsUnverified(false);
 
         if (!validateLoginEmail(email)) {
             return;
@@ -94,9 +96,22 @@ export function LoginForm() {
             setStatus('Đăng nhập thành công.');
             router.push(APP_ROUTES.dashboard);
         } catch (cause) {
+            // The password was right, but the address was never confirmed.
+            setIsUnverified(cause instanceof ApiError && cause.status === 403);
             setErrorLogin(cause instanceof ApiError ? cause.message : 'Không thể đăng nhập ngay lúc này.');
         } finally {
             setIsSubmitting(false);
+        }
+    }
+
+    async function handleResend() {
+        try {
+            const response = await usersApi.resendVerification(email.trim());
+            setErrorLogin(null);
+            setIsUnverified(false);
+            setStatus(response.message);
+        } catch (cause) {
+            setErrorLogin(cause instanceof ApiError ? cause.message : 'Không gửi được email. Vui lòng thử lại.');
         }
     }
 
@@ -203,6 +218,15 @@ export function LoginForm() {
                     </div>
 
                     {errorLogin ? <FormMessage type="error" message={errorLogin} /> : null}
+                    {isUnverified && (
+                        <button
+                            type="button"
+                            onClick={() => void handleResend()}
+                            className="cursor-pointer text-sm font-semibold text-[var(--accent)] hover:underline"
+                        >
+                            Gửi lại email xác minh
+                        </button>
+                    )}
                     {status ? <FormMessage type="success" message={status} /> : null}
                     
                     <Button type="submit" className="w-full py-3.5 bg-gradient-to-r from-[var(--accent)] to-[#4facfe] hover:from-[var(--accent-strong)] hover:to-[#00f2fe] text-white font-semibold rounded-full shadow-lg shadow-indigo-500/10 hover:shadow-indigo-500/30 transition-all duration-300 flex items-center justify-center gap-2" disabled={isSubmitting}>

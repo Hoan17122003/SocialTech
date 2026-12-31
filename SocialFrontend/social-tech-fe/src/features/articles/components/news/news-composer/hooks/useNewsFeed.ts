@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react';
 import { articlesApi } from '@/features/articles/articles-api';
-import type { BasicArticle } from '@/features/articles/contracts';
+import type { ArticleListKind, BasicArticle } from '@/features/articles/contracts';
 
 const PAGE_SIZE = 20;
 
-export function useNewsFeed() {
+export type NewsList = 'Latest' | Exclude<ArticleListKind, 'Author'>;
+
+function loadPage(list: NewsList, text: string, before?: number) {
+    return list === 'Latest'
+        ? articlesApi.news({ limit: PAGE_SIZE, before })
+        : articlesApi.list(list, { limit: PAGE_SIZE, before, text: text || undefined });
+}
+
+/** One list of articles, page by page. Give the component a new key to show another list. */
+export function useNewsFeed(list: NewsList, text: string) {
     const [articles, setArticles] = useState<BasicArticle[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadFailed, setLoadFailed] = useState(false);
@@ -20,7 +29,7 @@ export function useNewsFeed() {
             try {
                 setLoading(true);
                 setLoadFailed(false);
-                const response = await articlesApi.news({ limit: PAGE_SIZE });
+                const response = await loadPage(list, text);
                 if (!isMounted) return;
 
                 const page = response.data ?? [];
@@ -39,7 +48,7 @@ export function useNewsFeed() {
         return () => {
             isMounted = false;
         };
-    }, [attempt]);
+    }, [attempt, list, text]);
 
     /** Appends the articles after the last loaded one. */
     async function loadMore() {
@@ -47,7 +56,7 @@ export function useNewsFeed() {
         setLoadingMore(true);
         setLoadMoreFailed(false);
         try {
-            const page = (await articlesApi.news({ limit: PAGE_SIZE, before: nextBefore })).data ?? [];
+            const page = (await loadPage(list, text, nextBefore)).data ?? [];
             // An article that was waiting for its check at the top can come again at its normal place.
             setArticles((current) => [...current, ...page.filter((item) => !current.some((known) => known.id === item.id))]);
             setNextBefore(getNextBefore(page));

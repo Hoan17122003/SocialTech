@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatDateTime } from '@/common/utils/format-date';
 import { ApiError } from '@/common/types/api';
 import { usersApi } from '@/features/users/users-api';
 import type { UserProfile } from '@/features/users/contracts';
@@ -13,12 +12,17 @@ import { Input, Textarea } from '@/shared/ui/field';
 import { FormMessage } from '@/shared/ui/form-message';
 import { SectionShell } from '@/shared/ui/section-shell';
 import { AvatarImage } from '@/shared/ui/avatar-image';
+import { useAuth } from '@/providers/auth-provider';
 import { useTheme } from '@/providers/theme-provider';
+import { APP_ROLES } from '@/shared/security/security.config';
+import { FollowRequests } from './follow-requests';
+import { ProfilePosts } from './profile-posts';
 
 const PASSWORD_RULE = 'Ít nhất 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.';
 
 export function ProfilePanel({ userId }: { userId?: string }) {
     const { theme, toggleTheme } = useTheme();
+    const { hasRole } = useAuth();
     const [profile, setProfile] = useState<UserProfile | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
@@ -110,6 +114,7 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                 displayName,
                 bio,
                 profileImageUrl: avatar,
+                isPrivateAccount: isPrivate,
             });
             setStatus(
                 avatar
@@ -145,14 +150,23 @@ export function ProfilePanel({ userId }: { userId?: string }) {
 
     async function handleFollow() {
         if (!profile || !userId) return;
-        const isFollowing = !profile.isFollowing;
+        const wasFollowing = profile.isFollowing;
         setFollowError(null);
         setIsFollowSaving(true);
         try {
-            const response = await (isFollowing ? usersApi.follow(userId) : usersApi.unfollow(userId));
-            // False: another tab was faster, and the number already contains this change.
-            const change = response.data ? (isFollowing ? 1 : -1) : 0;
-            setProfile((current) => current && { ...current, isFollowing, followersCount: current.followersCount + change });
+            const { data: state } = await (wasFollowing || profile.isFollowRequested
+                ? usersApi.unfollow(userId)
+                : usersApi.follow(userId));
+            const isFollowing = state === 'Following';
+            setProfile(
+                (current) =>
+                    current && {
+                        ...current,
+                        isFollowing,
+                        isFollowRequested: state === 'Requested',
+                        followersCount: current.followersCount + Number(isFollowing) - Number(wasFollowing),
+                    },
+            );
         } catch (cause) {
             setFollowError(cause instanceof ApiError ? cause.message : 'Không thể cập nhật theo dõi. Vui lòng thử lại.');
         } finally {
@@ -282,13 +296,19 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                                 <div className="space-y-1.5 pt-2">
                                     <Button
                                         type="button"
-                                        variant={profile.isFollowing ? 'secondary' : 'primary'}
+                                        variant={profile.isFollowing || profile.isFollowRequested ? 'secondary' : 'primary'}
                                         aria-pressed={profile.isFollowing}
                                         disabled={isFollowSaving}
                                         onClick={() => void handleFollow()}
                                         className="px-5 py-2"
                                     >
-                                        {profile.isFollowing ? 'Bỏ theo dõi' : profile.isFollower ? 'Theo dõi lại' : 'Theo dõi'}
+                                        {profile.isFollowing
+                                            ? 'Bỏ theo dõi'
+                                            : profile.isFollowRequested
+                                              ? 'Hủy yêu cầu theo dõi'
+                                              : profile.isFollower
+                                                ? 'Theo dõi lại'
+                                                : 'Theo dõi'}
                                     </Button>
                                     <p className="text-xs text-[var(--muted)]">
                                         {profile.isFollowing && profile.isFollower
@@ -296,6 +316,7 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                                             : 'Hai người cần theo dõi nhau để nhắn tin.'}
                                     </p>
                                     {followError && <FormMessage type="error" message={followError} />}
+                                    {userId && hasRole(APP_ROLES.admin) && <ModeratorRole publicId={userId} />}
                                 </div>
                             )}
                         </div>
@@ -343,7 +364,6 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                         />
                         <StatCard
                             label="Số bài viết đã đăng"
-                            // Todo : cần update lại, bắt sự kiện tới 1 độ dài nào đó sẽ phân trang và gọi API lấy bài viết trong profile
                             value={profile.postCounts ?? profile.recentPosts.length}
                             icon={
                                 <svg
@@ -362,6 +382,14 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                             }
                         />
                     </div>
+
+                    {profile.isPermissionEdit && (
+                        <FollowRequests
+                            onAccepted={() =>
+                                setProfile((current) => current && { ...current, followersCount: current.followersCount + 1 })
+                            }
+                        />
+                    )}
 
                     {/* Recent Posts Panel */}
                     <div className="rounded-[2rem] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow)]">
@@ -384,32 +412,13 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                             </h3>
                         </div>
 
-                        <div className="grid gap-4">
-                            {profile.recentPosts.length ? (
-                                profile.recentPosts.map((post) => (
-                                    <div
-                                        key={post.postId}
-                                        className="rounded-2xl border border-[var(--line)] bg-[var(--background-soft)] p-5 hover:border-[var(--accent)]/30 hover:shadow-md transition-all duration-300 group"
-                                    >
-                                        <div className="flex items-start justify-between gap-4">
-                                            <h4 className="font-bold text-[var(--foreground)] group-hover:text-[var(--accent)] transition-colors duration-300">
-                                                {post.title}
-                                            </h4>
-                                            <span className="text-xs text-[var(--muted)] shrink-0 bg-[var(--surface)] border border-[var(--line)] px-2 py-0.5 rounded-full">
-                                                {formatDateTime(post.updatedAt)}
-                                            </span>
-                                        </div>
-                                        <p className="mt-2.5 text-sm leading-6 text-[var(--muted)] group-hover:text-[var(--foreground)] transition-colors duration-300 line-clamp-3">
-                                            {post.body}
-                                        </p>
-                                    </div>
-                                ))
-                            ) : (
-                                <p className="text-sm text-[var(--muted)] text-center py-6">
-                                    Chưa có bài viết nào được đăng tải.
-                                </p>
-                            )}
-                        </div>
+                        {userId && (profile.isPermissionEdit || !profile.isPrivateAccount || profile.isFollowing) ? (
+                            <ProfilePosts key={userId} authorPublicId={userId} isOwner={profile.isPermissionEdit} />
+                        ) : (
+                            <p className="py-6 text-center text-sm text-[var(--muted)]">
+                                Tài khoản này ở chế độ riêng tư. Hãy gửi yêu cầu theo dõi để xem bài viết.
+                            </p>
+                        )}
                     </div>
                 </div>
             </SectionShell>
@@ -633,7 +642,7 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                                                 Chế độ riêng tư
                                             </p>
                                             <p className="text-xs text-[var(--muted)]">
-                                                Chỉ cho phép follower xem nội dung bài viết.
+                                                Chỉ người theo dõi được bạn duyệt mới xem được bài viết.
                                             </p>
                                         </div>
                                         <input
@@ -693,6 +702,36 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                 document.body,
             )}
         </div>
+    );
+}
+
+/** Two buttons and not a switch: a profile does not tell whether its owner is a moderator. */
+function ModeratorRole({ publicId }: { publicId: string }) {
+    const [message, setMessage] = useState<string | null>(null);
+
+    async function save(isModerator: boolean) {
+        try {
+            await usersApi.setModerator(publicId, isModerator);
+            setMessage(isModerator ? 'Đã cấp quyền kiểm duyệt.' : 'Đã thu quyền kiểm duyệt.');
+        } catch (cause) {
+            setMessage(cause instanceof ApiError ? cause.message : 'Không lưu được. Vui lòng thử lại.');
+        }
+    }
+
+    return (
+        <p className="flex flex-wrap gap-4 pt-1 text-xs font-bold text-[var(--accent)]">
+            <button type="button" className="cursor-pointer hover:underline" onClick={() => void save(true)}>
+                Cấp quyền kiểm duyệt
+            </button>
+            <button type="button" className="cursor-pointer hover:underline" onClick={() => void save(false)}>
+                Thu quyền kiểm duyệt
+            </button>
+            {message && (
+                <span role="status" className="text-[var(--muted)]">
+                    {message}
+                </span>
+            )}
+        </p>
     );
 }
 

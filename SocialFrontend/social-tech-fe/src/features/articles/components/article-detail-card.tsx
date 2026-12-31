@@ -1,10 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { formatDateTime } from '@/common/utils/format-date';
 import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
 import CommentComposer from './comment-article/comment-composer';
+import { CommentActions } from './comment-article/comment-actions';
+import { ArticleStateNote } from './article-state-note';
+import { ContentDialog } from '@/features/moderation/components/content-dialog';
 import { useArticleComments, type ReplyTarget } from './comment-article/use-article-comments';
 import { LOCKED, type ArticleDetail, type RequestWriteComment } from '@/features/articles/contracts';
 import { Card } from '@/shared/ui/card';
@@ -15,8 +19,9 @@ import { AvatarImage } from '@/shared/ui/avatar-image';
 export function ArticleDetailCard({ articleId }: { articleId: number }) {
     const [article, setArticle] = useState<ArticleDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const { comments, isLoading: isLoadingComments, myProfile, submit } = useArticleComments(articleId);
+    const { comments, isLoading: isLoadingComments, hasMore, isLoadingMore, loadMore, myProfile, submit } = useArticleComments(articleId);
     const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+    const [isReporting, setIsReporting] = useState(false);
     const [popup, setPopup] = useState<string | null>(null);
     const commentsRef = useRef<HTMLDivElement | null>(null);
 
@@ -68,6 +73,17 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
         }
     };
 
+    const handleSave = async () => {
+        if (!article) return;
+        try {
+            await articlesApi.setSaved(articleId, !article.isSaved);
+            setArticle({ ...article, isSaved: !article.isSaved });
+        } catch (err) {
+            setPopup(err instanceof ApiError ? err.message : 'Không thể lưu bài viết. Vui lòng thử lại.');
+            window.setTimeout(() => setPopup(null), 3000);
+        }
+    };
+
     if (error) {
         return <EmptyState title="Không tải được bài viết" description={error} />;
     }
@@ -97,6 +113,8 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                     {popup}
                 </div>
             )}
+
+            {isReporting && <ContentDialog kind="report" target={{ articleId }} onClose={() => setIsReporting(false)} />}
 
             <SectionShell
                 eyebrow="Article Engine / View"
@@ -138,7 +156,22 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                 <p className="text-sm font-bold text-[var(--foreground)] leading-none">{article.nameAuthor}</p>
                                 <p className="text-[11px] text-[var(--muted)] mt-1.5">Xuất bản lúc {formatDateTime(article.createDate)}</p>
                             </div>
+                            <div className="ml-auto flex gap-4 text-xs font-bold text-[var(--muted)]">
+                                <button type="button" aria-pressed={article.isSaved} onClick={() => void handleSave()} className="cursor-pointer hover:text-[var(--accent)]">
+                                    {article.isSaved ? 'Bỏ lưu' : 'Lưu bài'}
+                                </button>
+                                {article.isPermissionEdit ? (
+                                    <Link href={`/article/${articleId}/update`} className="hover:text-[var(--accent)]">
+                                        Sửa
+                                    </Link>
+                                ) : (
+                                    <button type="button" onClick={() => setIsReporting(true)} className="cursor-pointer hover:text-[var(--accent)]">
+                                        Báo cáo
+                                    </button>
+                                )}
+                            </div>
                         </div>
+                        <ArticleStateNote article={article} />
                     </div>
 
                     {/* Article Content */}
@@ -200,6 +233,7 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                 </h3>
                                 <span className="inline-flex items-center justify-center rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-xs font-bold text-[var(--accent)]">
                                     {comments.length}
+                                    {hasMore && '+'}
                                 </span>
                             </div>
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-500">
@@ -290,22 +324,14 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                                             ))}
                                                         </div>
                                                     )}
-                                                    {comment.isPending ? (
-                                                        <p className="mt-2 text-[11px] font-semibold text-amber-500">Đang kiểm duyệt · chỉ bạn thấy</p>
-                                                    ) : (
-                                                        article.status !== LOCKED && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setReplyTo(comment);
-                                                                    commentsRef.current?.scrollIntoView({ behavior: 'smooth' });
-                                                                }}
-                                                                className="mt-2 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--accent)]"
-                                                            >
-                                                                Trả lời
-                                                            </button>
-                                                        )
-                                                    )}
+                                                    <CommentActions
+                                                        comment={comment}
+                                                        isLocked={article.status === LOCKED}
+                                                        onReply={() => {
+                                                            setReplyTo(comment);
+                                                            commentsRef.current?.scrollIntoView({ behavior: 'smooth' });
+                                                        }}
+                                                    />
                                                 </div>
                                             </div>
                                         );
@@ -314,6 +340,16 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                     <div className="rounded-2xl border border-dashed border-[var(--line)] p-8 text-center text-xs text-[var(--muted)]">
                                         Chưa có bình luận nào. Hãy là người đầu tiên bình luận bài viết này!
                                     </div>
+                                )}
+                                {hasMore && (
+                                    <button
+                                        type="button"
+                                        disabled={isLoadingMore}
+                                        onClick={() => void loadMore()}
+                                        className="w-full cursor-pointer py-2 text-xs font-bold text-[var(--accent)] hover:underline disabled:opacity-50"
+                                    >
+                                        {isLoadingMore ? 'Đang tải...' : 'Xem bình luận cũ hơn'}
+                                    </button>
                                 )}
                             </div>
                         </div>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/common/types/api';
 import { formatDateTime } from '@/common/utils/format-date';
 import { AvatarImage } from '@/shared/ui/avatar-image';
+import { CommentActions } from './comment-actions';
 import { useArticleComments, type ReplyTarget } from './use-article-comments';
 
 type Props = {
@@ -14,7 +15,7 @@ type Props = {
 };
 
 export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCountChange }: Props) {
-    const { comments, isLoading, myProfile, submit } = useArticleComments(articleId);
+    const { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit } = useArticleComments(articleId);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [draft, setDraft] = useState('');
     const [attachments, setAttachments] = useState<File[]>([]);
@@ -24,8 +25,9 @@ export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCo
     const draftInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
-        if (!isLoading) onCommentCountChange?.(comments.length);
-    }, [comments.length, isLoading, onCommentCountChange]);
+        // With older ones not loaded, the number the article came with is the better one.
+        if (!isLoading && !hasMore) onCommentCountChange?.(comments.length);
+    }, [comments.length, hasMore, isLoading, onCommentCountChange]);
 
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -66,7 +68,8 @@ export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCo
             {/* Realtime Status indicator */}
             <div className="flex items-center justify-between text-xs text-[var(--muted)]">
                 <span className="font-bold flex items-center gap-1.5 text-[var(--foreground)]">
-                    <span>💬</span> Bình luận ({comments.length})
+                    <span>💬</span> Bình luận ({comments.length}
+                    {hasMore && '+'})
                 </span>
             </div>
 
@@ -237,24 +240,14 @@ export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCo
                                             ))}
                                         </div>
                                     )}
-                                    {comment.isPending ? (
-                                        <p className="mt-1.5 text-[10px] font-semibold text-amber-500">
-                                            Đang kiểm duyệt · chỉ bạn thấy
-                                        </p>
-                                    ) : (
-                                        !isLocked && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setReplyTo(comment);
-                                                    draftInputRef.current?.focus();
-                                                }}
-                                                className="mt-1.5 text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--accent)]"
-                                            >
-                                                Trả lời
-                                            </button>
-                                        )
-                                    )}
+                                    <CommentActions
+                                        comment={comment}
+                                        isLocked={isLocked}
+                                        onReply={() => {
+                                            setReplyTo(comment);
+                                            draftInputRef.current?.focus();
+                                        }}
+                                    />
                                 </div>
                             </div>
                         );
@@ -263,6 +256,16 @@ export function ArticleCommentsThread({ articleId, isLocked = false, onCommentCo
                     <div className="text-center py-4 text-xs text-[var(--muted)] bg-[var(--background-soft)] rounded-2xl border border-dashed border-[var(--line)]">
                         Chưa có bình luận nào. Hãy bắt đầu cuộc thảo luận!
                     </div>
+                )}
+                {hasMore && (
+                    <button
+                        type="button"
+                        disabled={isLoadingMore}
+                        onClick={() => void loadMore()}
+                        className="w-full cursor-pointer py-2 text-xs font-bold text-[var(--accent)] hover:underline disabled:opacity-50"
+                    >
+                        {isLoadingMore ? 'Đang tải...' : 'Xem bình luận cũ hơn'}
+                    </button>
                 )}
             </div>
         </div>

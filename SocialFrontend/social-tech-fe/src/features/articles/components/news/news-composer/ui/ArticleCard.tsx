@@ -3,23 +3,24 @@ import Link from 'next/link';
 import { formatDateTime } from '@/common/utils/format-date';
 import { Card } from '@/shared/ui/card';
 import { AvatarImage } from '@/shared/ui/avatar-image';
-import { LOCKED, PENDING_REVIEW, type Reaction } from '@/features/articles/contracts';
+import { LOCKED, type Reaction } from '@/features/articles/contracts';
 import type { ArticleCardProps } from '../types';
 import { REACTIONS } from '../constants';
 import { getAuthorInitials, getFileAttachments, getArticleCategory, getPlainText } from '../utils/article.utils';
 import { ArticleMedia } from './ArticleMedia';
+import { ArticleStateNote } from '@/features/articles/components/article-state-note';
 import { ArticleCommentsThread } from '@/features/articles/components/comment-article/article-comments-thread';
 
 export function ArticleCard({
     article,
     index,
     openMenuArticleId,
-    savedArticleIds,
     commentArticleId,
     openReactionArticleId,
     deletingArticleId,
     onToggleMenu,
     onToggleSave,
+    onReport,
     onHideSimilar,
     onDelete,
     onOpenReactionPicker,
@@ -34,7 +35,7 @@ export function ArticleCard({
     // A reaction the picker does not offer can come from another client.
     const selectedReaction = article.myReaction && (REACTIONS[article.myReaction] ?? '👍');
     const isReactionPickerOpen = openReactionArticleId === article.id;
-    const isSaved = savedArticleIds.includes(article.id);
+    const isSaved = article.isSaved;
     const [realtimeCommentsCount, setRealtimeCommentsCount] = useState<number | null>(null);
     // The thread only loads the newest comments, so its number can be the smaller one.
     const commentsCount = Math.max(article.countComment, realtimeCommentsCount ?? 0);
@@ -67,11 +68,6 @@ export function ArticleCard({
                         <p className="mt-0.5 text-[11px] text-[var(--muted)]">
                             {formatDateTime(article.createDate)} · {cat}
                         </p>
-                        {article.status === PENDING_REVIEW && (
-                            <p className="mt-0.5 text-[11px] font-bold text-amber-500">
-                                Đang kiểm duyệt · chỉ bạn thấy bài này
-                            </p>
-                        )}
                     </div>
                 </Link>
                 <div className="relative" data-news-actions>
@@ -97,7 +93,7 @@ export function ArticleCard({
                             <button
                                 type="button"
                                 role="menuitem"
-                                onClick={() => onToggleSave(article.id)}
+                                onClick={() => onToggleSave(article)}
                                 className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
                             >
                                 <span>{isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span>
@@ -112,6 +108,26 @@ export function ArticleCard({
                                 <span>Tắt bớt bài tương tự</span>
                                 <span>🙈</span>
                             </button>
+                            {article.isPermissionEdit ? (
+                                <Link
+                                    href={`/article/${article.id}/update`}
+                                    role="menuitem"
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span>Sửa bài viết</span>
+                                    <span>✏️</span>
+                                </Link>
+                            ) : (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => onReport(article.id)}
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span>Báo cáo vi phạm</span>
+                                    <span>🚩</span>
+                                </button>
+                            )}
                             {article.isPermissionEdit && (
                                 <button
                                     type="button"
@@ -128,6 +144,7 @@ export function ArticleCard({
                     )}
                 </div>
             </div>
+            <ArticleStateNote article={article} />
             <div className="mt-4 space-y-3">
                 <h3 className="text-lg font-black leading-snug tracking-tight text-[var(--foreground)]">
                     {article.title}

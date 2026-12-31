@@ -3,6 +3,7 @@ import { httpClient } from '@/shared/api/http-client';
 import {
     ResponseGetNewsPaper,
     type ArticleDetailResponse,
+    type ArticleListKind,
     type CreateArticleRequest,
     type UpdateArticleRequest,
     type RequestGetNewsPaper,
@@ -32,6 +33,15 @@ export const articlesApi = {
         const query = toQueryString({ 'paganation.limit': limit, before });
 
         return httpClient.get<ResponseGetNewsPaper>(`/api/Article/news${query}`);
+    },
+    list(kind: ArticleListKind, params: RequestGetNewsPaper & { author?: string; text?: string }) {
+        return httpClient.get<ResponseGetNewsPaper>(`/api/Article/list/${kind}${toQueryString(params)}`);
+    },
+    setSaved(articleId: number, isSaved: boolean) {
+        const path = `/api/Article/saved/${articleId}`;
+        return isSaved
+            ? httpClient.put(path, undefined, { showGlobalLoading: false })
+            : httpClient.delete(path, { showGlobalLoading: false });
     },
     getComments(articleId: number, paganation: PaganationRequest) {
         const query = toQueryString({

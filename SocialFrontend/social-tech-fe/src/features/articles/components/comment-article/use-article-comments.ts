@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { articlesApi } from '@/features/articles/articles-api';
-import type {
-    CommentOfArticleModelView,
-    RealtimeCommentPayload,
-    RequestWriteComment,
+import {
+    PENDING_REVIEW,
+    REMOVED,
+    type CommentOfArticleModelView,
+    type RealtimeCommentPayload,
+    type RequestWriteComment,
 } from '@/features/articles/contracts';
 import type { UserProfile } from '@/features/users/contracts';
 import { usersApi } from '@/features/users/users-api';
@@ -20,6 +22,11 @@ export type ArticleComment = {
     replyToName?: string | null;
     /** Written here and not public yet: still being sent or checked. */
     isPending?: boolean;
+    /** By the automatic check or a moderator; only its author still gets it. */
+    isRemoved?: boolean;
+    moderationNote?: string | null;
+    canAppeal?: boolean;
+    isOwn?: boolean;
 };
 
 export type ReplyTarget = Pick<ArticleComment, 'id' | 'authorName'>;
@@ -33,6 +40,11 @@ function fromApi(raw: CommentOfArticleModelView): ArticleComment {
         attachments: raw.attachments ?? [],
         createDate: raw.createDate,
         replyToName: raw.replyToName,
+        isPending: raw.status === PENDING_REVIEW,
+        isRemoved: raw.status === REMOVED,
+        moderationNote: raw.moderationNote,
+        canAppeal: raw.canAppeal,
+        isOwn: raw.isPermissionEdit,
     };
 }
 
@@ -48,10 +60,15 @@ function fromRealtime(payload: RealtimeCommentPayload): ArticleComment {
     };
 }
 
+const PAGE_SIZE = 50;
+
 /** Comments of one article: loads them, follows new ones and sends the user's own. */
 export function useArticleComments(articleId: number) {
     const [comments, setComments] = useState<ArticleComment[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [page, setPage] = useState(1);
+    const [hasMore, setHasMore] = useState(false);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [myProfile, setMyProfile] = useState<UserProfile | null>(null);
 
     useEffect(() => {
@@ -60,8 +77,12 @@ export function useArticleComments(articleId: number) {
         async function loadComments() {
             setIsLoading(true);
             try {
-                const response = await articlesApi.getComments(articleId, { page: 1, limit: 50 });
-                if (isMounted) setComments((response.data ?? []).map(fromApi));
+                const response = await articlesApi.getComments(articleId, { page: 1, limit: PAGE_SIZE });
+                if (!isMounted) return;
+                const items = response.data ?? [];
+                setComments(items.map(fromApi));
+                setPage(1);
+                setHasMore(items.length === PAGE_SIZE);
             } catch (err) {
                 console.error(`Failed to load comments for article ${articleId}:`, err);
             } finally {
@@ -122,6 +143,22 @@ export function useArticleComments(articleId: number) {
         };
     }, [articleId]);
 
+    /** Comments written since the last page move the older ones along, so a page can repeat some already shown. */
+    const loadMore = async () => {
+        setIsLoadingMore(true);
+        try {
+            const items = (await articlesApi.getComments(articleId, { page: page + 1, limit: PAGE_SIZE })).data ?? [];
+            setComments((current) => [...current, ...items.map(fromApi).filter((x) => !current.some((y) => y.id === x.id))]);
+            setPage(page + 1);
+            setHasMore(items.length === PAGE_SIZE);
+        } catch (err) {
+            // The button stays for another try.
+            console.error(`Failed to load older comments of article ${articleId}:`, err);
+        } finally {
+            setIsLoadingMore(false);
+        }
+    };
+
     /** Shows the comment at once. Throws, and removes it again, when the server refuses it. */
     const submit = async (payload: RequestWriteComment, replyTo: ReplyTarget | null) => {
         const localId = `local-${Date.now()}-${Math.random()}`;
@@ -134,6 +171,7 @@ export function useArticleComments(articleId: number) {
             createDate: new Date().toISOString(),
             replyToName: replyTo?.authorName,
             isPending: true,
+            isOwn: true,
         };
         setComments((current) => [local, ...current]);
 
@@ -168,5 +206,5 @@ export function useArticleComments(articleId: number) {
         }
     };
 
-    return { comments, isLoading, myProfile, submit };
+    return { comments, isLoading, hasMore, isLoadingMore, loadMore, myProfile, submit };
 }

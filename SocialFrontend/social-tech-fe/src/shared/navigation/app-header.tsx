@@ -11,7 +11,10 @@ import { useChat } from '@/providers/chat-provider';
 import { useTheme } from '@/providers/theme-provider';
 import { NotificationCenter } from '@/shared/navigation/notifications/notification-center';
 import { Authorized, GuestOnly } from '@/shared/components/Authorized';
-import { Search } from '@/shared/ui/search';
+import { APP_ROLES } from '@/shared/security/security.config';
+import { Search, type SearchItem } from '@/shared/ui/search';
+import { articlesApi } from '@/features/articles/articles-api';
+import { usersApi } from '@/features/users/users-api';
 import { InboxPopover } from '@/features/chat/components/inbox-popover';
 
 const navItems = [
@@ -56,10 +59,31 @@ const navItems = [
     },
 ];
 
+const moderationItem = {
+    href: APP_ROUTES.moderation,
+    label: 'Kiểm duyệt',
+    icon: (
+        <svg className="h-4 w-4 lg:mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3zm-3 9l2 2 4-4" />
+        </svg>
+    ),
+};
+
+/** People first, then articles, then the page with every article found. */
+async function searchEverything(text: string): Promise<SearchItem[]> {
+    const [people, articles] = await Promise.all([usersApi.search(text, 5), articlesApi.list('Search', { text, limit: 5 })]);
+    return [
+        ...(people.data ?? []).map((x) => ({ id: `user-${x.publicId}`, label: x.displayName, description: 'Người dùng', href: `/profile/${x.publicId}` })),
+        ...(articles.data ?? []).map((x) => ({ id: `article-${x.id}`, label: x.title, description: `Bài viết của ${x.nameAuthor}`, href: `/articles/${x.id}` })),
+        { id: 'all', label: `Xem mọi bài viết có "${text}"`, href: `${APP_ROUTES.news}?text=${encodeURIComponent(text)}` },
+    ];
+}
+
 export function AppHeader() {
     const pathname = usePathname();
     const router = useRouter();
-    const { isHydrated, logout } = useAuth();
+    const { hasRole, isHydrated, logout } = useAuth();
+    const isModerator = hasRole(APP_ROLES.moderator) || hasRole(APP_ROLES.admin);
     const { theme, toggleTheme } = useTheme();
     const unreadChats = useChat().inbox.filter((x) => x.unreadCount > 0 && !x.isMuted).length;
     const [isInboxOpen, setIsInboxOpen] = useState(false);
@@ -97,18 +121,18 @@ export function AppHeader() {
                     </Link>
 
                     <Authorized>
-                        <Search className="hidden sm:block" />
+                        <Search className="hidden sm:block" placeholder="Tìm người, bài viết…" searchFn={searchEverything} />
                     </Authorized>
                 </div>
 
                 <nav className="flex items-center gap-1 lg:gap-3">
                     <Authorized>
-                        {navItems.map((item) => (
+                        {(isModerator ? [...navItems, moderationItem] : navItems).map((item) => (
                             <Link
                                 key={item.href}
                                 href={item.href}
                                 className={cn(
-                                    'flex items-center rounded-full px-2.5 py-2 text-sm font-semibold lg:px-4 transition-all duration-300 hover:scale-105 active:scale-95',
+                                    'flex items-center whitespace-nowrap rounded-full px-2.5 py-2 text-sm font-semibold lg:px-4 transition-all duration-300 hover:scale-105 active:scale-95',
                                     pathname === item.href
                                         ? 'bg-[var(--accent)] text-white shadow-md'
                                         : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--bg-hover)]',
