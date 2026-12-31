@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
-using SocialBackEnd.Application.Ports.Inbound.Call;
-using SocialBackEnd.Application.Ports.Inbound.Chat;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Calls.Commands;
+using SocialBackEnd.Application.Features.Chat.Commands;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Common.DTOs.Call;
 using SocialBackEnd.Common.DTOs.chat;
@@ -15,15 +17,13 @@ namespace SocialBackEnd.Infrastructure.chat;
 [Authorize]
 public sealed class ChatHub : Hub
 {
-    private readonly IChatPort _chatPort;
-    private readonly ICallPort _callPort;
+    private readonly ICommandHandler<AnnouncePresenceCommand, Unit> _announcePresence;
     private readonly IChatPresence _presence;
     private readonly ILogger<ChatHub> _logger;
 
-    public ChatHub(IChatPort chatPort, ICallPort callPort, IChatPresence presence, ILogger<ChatHub> logger)
+    public ChatHub(ICommandHandler<AnnouncePresenceCommand, Unit> announcePresence, IChatPresence presence, ILogger<ChatHub> logger)
     {
-        _chatPort = chatPort ?? throw new ArgumentNullException(nameof(chatPort));
-        _callPort = callPort ?? throw new ArgumentNullException(nameof(callPort));
+        _announcePresence = announcePresence ?? throw new ArgumentNullException(nameof(announcePresence));
         _presence = presence ?? throw new ArgumentNullException(nameof(presence));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -35,7 +35,7 @@ public sealed class ChatHub : Hub
         await TryUpdatePresenceAsync(userId, async () =>
         {
             if (await _presence.ConnectAsync(userId, Context.ConnectionId))
-                await _chatPort.NotifyPresenceAsync(userId, CancellationToken.None);
+                await _announcePresence.HandleAsync(new AnnouncePresenceCommand(userId), CancellationToken.None);
         });
         await base.OnConnectedAsync();
     }
@@ -49,20 +49,21 @@ public sealed class ChatHub : Hub
     }
 
     // SignalR binds hub parameters by position, so cancellation comes from the connection instead of a parameter.
-    public Task<ChatMessageDto> SendMessage(SendMessageRequest request)
-        => _chatPort.SendMessageAsync(ParseCurrentUserId(), request, Context.ConnectionAborted);
+    // [FromServices] parameters come from the container: each method names the one use case it needs.
+    public Task<ChatMessageDto> SendMessage(SendMessageRequest request, [FromServices] ICommandHandler<SendMessageCommand, ChatMessageDto> handler)
+        => handler.HandleAsync(new SendMessageCommand(ParseCurrentUserId(), request), Context.ConnectionAborted);
 
-    public Task MarkRead(Guid conversationKey, DateTimeOffset readUpToUtc)
-        => _chatPort.MarkReadAsync(ParseCurrentUserId(), conversationKey, readUpToUtc, Context.ConnectionAborted);
+    public Task MarkRead(Guid conversationKey, DateTimeOffset readUpToUtc, [FromServices] ICommandHandler<MarkReadCommand, Unit> handler)
+        => handler.HandleAsync(new MarkReadCommand(ParseCurrentUserId(), conversationKey, readUpToUtc), Context.ConnectionAborted);
 
-    public Task Typing(Guid conversationKey)
-        => _chatPort.NotifyTypingAsync(ParseCurrentUserId(), conversationKey, Context.ConnectionAborted);
+    public Task Typing(Guid conversationKey, [FromServices] ICommandHandler<NotifyTypingCommand, Unit> handler)
+        => handler.HandleAsync(new NotifyTypingCommand(ParseCurrentUserId(), conversationKey), Context.ConnectionAborted);
 
-    public Task<CallJoinDto> StartCall(Guid conversationKey, bool isVideo)
-        => _callPort.StartAsync(ParseCurrentUserId(), conversationKey, isVideo, Context.ConnectionAborted);
+    public Task<CallJoinDto> StartCall(Guid conversationKey, bool isVideo, [FromServices] ICommandHandler<StartCallCommand, CallJoinDto> handler)
+        => handler.HandleAsync(new StartCallCommand(ParseCurrentUserId(), conversationKey, isVideo), Context.ConnectionAborted);
 
-    public Task<CallJoinDto> AcceptCall(Guid callId)
-        => _callPort.AcceptAsync(ParseCurrentUserId(), callId, Context.ConnectionAborted);
+    public Task<CallJoinDto> AcceptCall(Guid callId, [FromServices] ICommandHandler<AcceptCallCommand, CallJoinDto> handler)
+        => handler.HandleAsync(new AcceptCallCommand(ParseCurrentUserId(), callId), Context.ConnectionAborted);
 
     /// <summary>Presence is cosmetic: a Redis or database problem here must not refuse the connection.</summary>
     private async Task TryUpdatePresenceAsync(int userId, Func<Task> update)

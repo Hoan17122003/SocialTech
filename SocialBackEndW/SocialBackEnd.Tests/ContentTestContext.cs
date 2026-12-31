@@ -8,9 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using SocialBackEnd.Application.Abstractions;
-using SocialBackEnd.Application.Features.Articles;
-using SocialBackEnd.Application.Features.Notifications;
 using SocialBackEnd.Application.Notifications;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.cache;
@@ -84,8 +81,7 @@ public sealed class ContentTestContext : IDisposable
                 ? options.UseSqlite(_connection)
                 : options.UseMySQL($"{MySqlServer};database={_database}"))
             .AddUseCases(typeof(Program).Assembly)
-            .AddScoped<NotificationSender>()
-            .AddScoped<ArticleMapper>()
+            .AddApplicationServices()
             .AddScoped<IUnitOfWork, UnitOfWork>()
             .AddScoped<IUserRepository, UserRepository>()
             .AddScoped<IUserFollowRepository, UserFollowRepository>()
@@ -126,18 +122,10 @@ public sealed class ContentTestContext : IDisposable
     }
 
     /// <summary>Runs a command in its own scope, like a request.</summary>
-    public async Task<TResult> SendAsync<TCommand, TResult>(TCommand command)
-    {
-        await using var scope = _services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ICommandHandler<TCommand, TResult>>().HandleAsync(command);
-    }
+    public Task<TResult> SendAsync<TCommand, TResult>(TCommand command) => _services.SendAsync<TCommand, TResult>(command);
 
     /// <summary>Runs a query in its own scope, like a request.</summary>
-    public async Task<TResult> AskAsync<TQuery, TResult>(TQuery query)
-    {
-        await using var scope = _services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<IQueryHandler<TQuery, TResult>>().HandleAsync(query);
-    }
+    public Task<TResult> AskAsync<TQuery, TResult>(TQuery query) => _services.AskAsync<TQuery, TResult>(query);
 
     /// <summary>Reads or changes the database with a fresh context, so no cached entity hides a missing save.</summary>
     public T Query<T>(Func<AppDbContext, T> action)

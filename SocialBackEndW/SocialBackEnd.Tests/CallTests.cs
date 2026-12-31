@@ -7,7 +7,7 @@ using SocialBackEnd.Domain.Enums;
 
 namespace SocialBackEnd.Tests;
 
-public sealed class CallAdapterTests : IDisposable
+public sealed class CallTests : IDisposable
 {
     private readonly ChatTestContext _context = new(userCount: 25);
 
@@ -85,14 +85,14 @@ public sealed class CallAdapterTests : IDisposable
     {
         var call = await StartAnsweredCallAsync();
         var now = DateTimeOffset.UtcNow;
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
 
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
         await _context.Calls.ExpireAsync(now.AddMinutes(1));
         Assert.Equal("joined", LastUpdate.State);
 
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", false);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", false);
         await _context.Calls.ExpireAsync(now.AddSeconds(5));
         Assert.Equal("joined", LastUpdate.State);
         await _context.Calls.ExpireAsync(now.AddSeconds(15));
@@ -104,9 +104,9 @@ public sealed class CallAdapterTests : IDisposable
     public async Task Late_event_of_a_replaced_tab_is_ignored()
     {
         var call = await StartAnsweredCallAsync();
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", true);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_2", true);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
 
         await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddMinutes(1));
         Assert.Equal("joined", LastUpdate.State);
@@ -117,10 +117,10 @@ public sealed class CallAdapterTests : IDisposable
     public async Task Rejoining_clears_lost_media()
     {
         var call = await StartAnsweredCallAsync();
-        _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
+        await _context.Calls.SetMediaConnected(call.CallId, 2, "PA_1", false);
         await _context.Calls.AcceptAsync(2, call.CallId);
-        _context.Calls.SetMediaConnected(call.CallId, 9, "PA_9", false);
-        _context.Calls.SetMediaConnected(Guid.NewGuid(), 1, "PA_8", false);
+        await _context.Calls.SetMediaConnected(call.CallId, 9, "PA_9", false);
+        await _context.Calls.SetMediaConnected(Guid.NewGuid(), 1, "PA_8", false);
 
         await _context.Calls.ExpireAsync(DateTimeOffset.UtcNow.AddMinutes(1));
         Assert.Equal("joined", LastUpdate.State);

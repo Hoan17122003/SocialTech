@@ -3,7 +3,7 @@ using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 
-namespace SocialBackEnd.Application.Services;
+namespace SocialBackEnd.Application.Features.Chat;
 
 /// <summary>A conversation together with the member acting on it.</summary>
 public sealed record ChatAccess(ChatConversation Conversation, User Actor, string? ActorNickName);

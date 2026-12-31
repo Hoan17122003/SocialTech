@@ -12,7 +12,7 @@ using SocialBackEnd.Domain.Enums;
 
 namespace SocialBackEnd.Tests;
 
-public sealed class ChatAdapterTests : IDisposable
+public sealed class ChatTests : IDisposable
 {
     private readonly ChatTestContext _context = new();
 

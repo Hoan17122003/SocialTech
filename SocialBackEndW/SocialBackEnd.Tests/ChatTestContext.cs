@@ -1,15 +1,16 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Call;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
+using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Application.Ports.Outbound.Search;
-using SocialBackEnd.Application.Services;
 using SocialBackEnd.Common.DTOs.chat;
 using SocialBackEnd.Common.Events;
+using SocialBackEnd.DependencyInjection;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Infrastructure.chat;
@@ -24,6 +25,7 @@ namespace SocialBackEnd.Tests;
 /// </summary>
 public sealed class ChatTestContext : IDisposable
 {
+    private readonly ServiceProvider _services;
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
     public AppDbContext Db { get; }
@@ -35,8 +37,8 @@ public sealed class ChatTestContext : IDisposable
     public IChatSearchIndex SearchIndex { get; } = Substitute.For<IChatSearchIndex>();
     public List<ChatMessageSentIntegrationEvent> SideEffects { get; } = [];
     public ChatConversationRepository Conversations { get; }
-    public ChatAdapter Chat { get; }
-    public CallAdapter Calls { get; }
+    public ChatUseCases Chat { get; }
+    public CallUseCases Calls { get; }
 
     public ChatTestContext(int userCount = 4)
     {
@@ -57,12 +59,27 @@ public sealed class ChatTestContext : IDisposable
         tokens.Issue(default, default, default!).ReturnsForAnyArgs(new CallAccess("ws://test", "token"));
 
         Conversations = new ChatConversationRepository(Db);
-        var follows = new UserFollowRepository(Db);
-        var access = new ChatAccessPolicy(Conversations, new CommunityMembershipRepository(Db), follows);
-        var rateLimiter = new ChatRateLimiter();
-        Chat = new ChatAdapter(access, new UserRepository(Db), follows, new UserBlockRepository(Db), Conversations, Messages, Files, SearchIndex, queue,
-            Realtime, Presence, OnceGuard, rateLimiter, NullLogger<ChatAdapter>.Instance);
-        Calls = new CallAdapter(access, new CallRegistry(), tokens, Realtime, Presence, Chat, rateLimiter, NullLogger<CallAdapter>.Instance);
+        _services = new ServiceCollection()
+            .AddLogging()
+            .AddUseCases(typeof(Program).Assembly)
+            .AddApplicationServices()
+            // One context for all, like in the other tests of this class: they look at tracked entities.
+            .AddSingleton(Db)
+            .AddSingleton<IChatConversationRepository>(Conversations)
+            .AddSingleton<IUserRepository, UserRepository>()
+            .AddSingleton<IUserFollowRepository, UserFollowRepository>()
+            .AddSingleton<IUserBlockRepository, UserBlockRepository>()
+            .AddSingleton<ICommunityMembershipRepository, CommunityMembershipRepository>()
+            .AddSingleton<IChatMessageStore>(Messages)
+            .AddSingleton<IChatRealtime>(Realtime)
+            .AddSingleton<IChatPresence>(Presence)
+            .AddSingleton<IOnceGuard>(OnceGuard)
+            .AddSingleton<IChatRateLimiter, InMemoryChatRateLimiter>()
+            .AddSingleton<ICallRegistry, InMemoryCallRegistry>()
+            .AddSingleton(Files).AddSingleton(SearchIndex).AddSingleton(queue).AddSingleton(tokens)
+            .BuildServiceProvider();
+        Chat = new ChatUseCases(_services);
+        Calls = new CallUseCases(_services);
     }
 
     public static Guid PublicId(int userId) => new(userId, 0, 0, new byte[8]);
@@ -92,6 +109,7 @@ public sealed class ChatTestContext : IDisposable
 
     public void Dispose()
     {
+        _services.Dispose();
         Db.Dispose();
         _connection.Dispose();
     }

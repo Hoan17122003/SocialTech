@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using NSubstitute;
-using SocialBackEnd.Application.Ports.Inbound.Call;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Calls.Commands;
 using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Presentation.Controllers;
 
@@ -18,7 +19,7 @@ public sealed class LiveKitWebhookTests
     private static readonly Guid CallId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private readonly LiveKitOptions _options = new() { Url = "ws://x", ApiKey = "key", ApiSecret = Secret };
-    private readonly ICallPort _calls = Substitute.For<ICallPort>();
+    private readonly ICommandHandler<SetCallMediaCommand, Unit> _calls = Substitute.For<ICommandHandler<SetCallMediaCommand, Unit>>();
 
     /// <summary>Joining and both ways of losing the media connection reach the call service.</summary>
     [Theory]
@@ -29,7 +30,7 @@ public sealed class LiveKitWebhookTests
     {
         var body = Event(name);
         Assert.IsType<OkResult>(await PostAsync(body, Sign(body)));
-        _calls.Received(1).SetMediaConnected(CallId, 2, "PA_1", isConnected);
+        await _calls.Received(1).HandleAsync(new SetCallMediaCommand(CallId, 2, "PA_1", isConnected), Arg.Any<CancellationToken>());
     }
 
     /// <summary>Signed events that are not about a user in a call are accepted, so LiveKit does not repeat them.</summary>

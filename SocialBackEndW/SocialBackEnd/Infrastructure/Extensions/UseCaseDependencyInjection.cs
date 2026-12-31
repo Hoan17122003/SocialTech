@@ -1,10 +1,28 @@
 using System.Reflection;
 using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Articles;
+using SocialBackEnd.Application.Features.Calls;
+using SocialBackEnd.Application.Features.Chat;
+using SocialBackEnd.Application.Features.Notifications;
 
 namespace SocialBackEnd.DependencyInjection;
 
 public static class UseCaseDependencyInjection
 {
+    /// <summary>Registers what several use cases share. Only the Application layer is listed here, so tests can use it as it is.</summary>
+    public static IServiceCollection AddApplicationServices(this IServiceCollection services) => services
+        .AddScoped<ArticleMapper>()
+        .AddScoped<NotificationSender>()
+        .AddScoped<ChatAccessPolicy>()
+        .AddScoped<ChatGroupRules>()
+        .AddScoped<ChatInboxDetails>()
+        .AddScoped<ChatMessageDelivery>()
+        .AddScoped<ChatMessageMapper>()
+        .AddScoped<ChatNotifier>()
+        .AddScoped<ChatPresenceReader>()
+        .AddScoped<CallPublisher>()
+        .AddScoped<CallRules>();
+
     /// <summary>
     /// Registers every command and query handler of the assembly behind its timing decorator, and every event handler by its event,
     /// so a new use case is one new file and no change here (Open/Closed).

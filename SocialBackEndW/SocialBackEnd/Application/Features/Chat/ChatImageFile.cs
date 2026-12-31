@@ -1,4 +1,4 @@
-namespace SocialBackEnd.Application.Services;
+namespace SocialBackEnd.Application.Features.Chat;
 
 /// <summary>Recognizes supported images by their first bytes, because names and content types can be forged.</summary>
 public static class ChatImageFile

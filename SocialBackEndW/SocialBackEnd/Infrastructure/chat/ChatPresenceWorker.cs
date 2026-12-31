@@ -1,4 +1,5 @@
-using SocialBackEnd.Application.Ports.Inbound.Chat;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Chat.Commands;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 
 namespace SocialBackEnd.Infrastructure.chat;
@@ -44,7 +45,8 @@ public sealed class ChatPresenceWorker : BackgroundService
             try
             {
                 using var scope = _serviceScopeFactory.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<IChatPort>().NotifyPresenceAsync(userId, cancellationToken);
+                await scope.ServiceProvider.GetRequiredService<ICommandHandler<AnnouncePresenceCommand, Unit>>()
+                    .HandleAsync(new AnnouncePresenceCommand(userId), cancellationToken);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {

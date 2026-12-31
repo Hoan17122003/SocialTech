@@ -11,7 +11,7 @@ public enum CallParticipantState
     Left = 5
 }
 
-/// <summary>State of one voice/video call. Not thread-safe; CallRegistry serializes access.</summary>
+/// <summary>State of one voice/video call. Not thread-safe; ICallRegistry makes changes atomic.</summary>
 public sealed class CallSession
 {
     public const int MaxParticipants = 20;
@@ -21,12 +21,12 @@ public sealed class CallSession
     /// <summary>Shorter than OfflineGrace, because the media server has already waited before it reports a loss.</summary>
     public static readonly TimeSpan MediaGrace = TimeSpan.FromSeconds(10);
 
-    private readonly Dictionary<int, CallParticipantState> _participants = [];
-    private readonly Dictionary<int, DateTimeOffset> _offlineSince = [];
-    private readonly Dictionary<int, string> _mediaSessions = [];
-    private readonly Dictionary<int, DateTimeOffset> _mediaLostSince = [];
+    private readonly Dictionary<int, CallParticipantState> _participants;
+    private readonly Dictionary<int, DateTimeOffset> _offlineSince;
+    private readonly Dictionary<int, string> _mediaSessions;
+    private readonly Dictionary<int, DateTimeOffset> _mediaLostSince;
 
-    public Guid Id { get; } = Guid.NewGuid();
+    public Guid Id { get; }
     public Guid ConversationKey { get; }
     public bool IsDirect { get; }
     public bool IsVideo { get; }
@@ -37,6 +37,11 @@ public sealed class CallSession
     /// <summary>Starts a call with the caller already joined and the given users ringing.</summary>
     public CallSession(Guid conversationKey, ChatConversationKind kind, bool isVideo, int callerUserId, IEnumerable<int> ringingUserIds, DateTimeOffset now)
     {
+        Id = Guid.NewGuid();
+        _participants = [];
+        _offlineSince = [];
+        _mediaSessions = [];
+        _mediaLostSince = [];
         ConversationKey = conversationKey;
         IsDirect = kind == ChatConversationKind.Direct;
         IsVideo = isVideo;
@@ -45,6 +50,27 @@ public sealed class CallSession
         _participants[callerUserId] = CallParticipantState.Joined;
         foreach (var userId in ringingUserIds) _participants[userId] = CallParticipantState.Ringing;
     }
+
+    /// <summary>Restores a call from its stored state.</summary>
+    public CallSession(CallSnapshot state)
+    {
+        Id = state.Id;
+        ConversationKey = state.ConversationKey;
+        IsDirect = state.IsDirect;
+        IsVideo = state.IsVideo;
+        CallerUserId = state.CallerUserId;
+        StartedAtUtc = state.StartedAtUtc;
+        AnsweredAtUtc = state.AnsweredAtUtc;
+        _participants = new(state.Participants);
+        _offlineSince = new(state.OfflineSince);
+        _mediaSessions = new(state.MediaSessions);
+        _mediaLostSince = new(state.MediaLostSince);
+    }
+
+    /// <summary>Returns the complete state for storage (Memento), so nobody else needs access to the private fields.</summary>
+    public CallSnapshot ToSnapshot() => new(
+        Id, ConversationKey, IsDirect, IsVideo, CallerUserId, StartedAtUtc, AnsweredAtUtc,
+        new(_participants), new(_offlineSince), new(_mediaSessions), new(_mediaLostSince));
 
     public int JoinedCount => _participants.Values.Count(x => x == CallParticipantState.Joined);
 
@@ -128,3 +154,16 @@ public sealed class CallSession
         return changes;
     }
 }
+
+public sealed record CallSnapshot(
+    Guid Id,
+    Guid ConversationKey,
+    bool IsDirect,
+    bool IsVideo,
+    int CallerUserId,
+    DateTimeOffset StartedAtUtc,
+    DateTimeOffset? AnsweredAtUtc,
+    Dictionary<int, CallParticipantState> Participants,
+    Dictionary<int, DateTimeOffset> OfflineSince,
+    Dictionary<int, string> MediaSessions,
+    Dictionary<int, DateTimeOffset> MediaLostSince);

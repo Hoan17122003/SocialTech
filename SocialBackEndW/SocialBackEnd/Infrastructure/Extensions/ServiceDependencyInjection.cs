@@ -1,10 +1,8 @@
 using SocialBackEnd.Application.Notifications;
 using SocialBackEnd.Application.Notifications.Templates;
 using SocialBackEnd.Application.Ports;
-using SocialBackEnd.Application.Ports.Inbound;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Security;
-using SocialBackEnd.Application.Services;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Infrastructure.Notifications;
@@ -22,17 +20,13 @@ using SocialBackEnd.Infrastructure.Gemini;
 using SocialBackEnd.Infrastructure.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 using Minio;
-using SocialBackEnd.Application.Features.Articles;
-using SocialBackEnd.Application.Features.Notifications;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
 using SocialBackEnd.Application.Ports.Outbound.Notifications;
 using SocialBackEnd.Infrastructure.Notifications.Internal;
 using SocialBackEnd.Infrastructure.Outbox;
-using SocialBackEnd.Application.Ports.Inbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Infrastructure.chat;
 using Microsoft.AspNetCore.SignalR;
-using SocialBackEnd.Application.Ports.Inbound.Call;
 using SocialBackEnd.Application.Ports.Outbound.Call;
 using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Application.Ports.Outbound.UoW;
@@ -45,6 +39,7 @@ public static class ServiceDependencyInjection
     public static IServiceCollection AddServiceDependencies(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddHttpContextAccessor();
+        services.AddApplicationServices();
         services.AddUseCases(typeof(UseCaseDependencyInjection).Assembly);
         services.Configure<SmtpOptions>(configuration.GetSection(SmtpOptions.SectionName));
         services.Configure<KafkaOptions>(configuration.GetSection(KafkaOptions.SectionName));
@@ -52,24 +47,19 @@ public static class ServiceDependencyInjection
         services.Configure<CassandraOptions>(configuration.GetSection(CassandraOptions.SectionName));
 
         services.AddHttpClient<IEmailAccessTokenProvider, OAuth2AccessTokenProvider>();
-        services.AddScoped<IChatPort, ChatAdapter>();
-        services.AddScoped<ChatAccessPolicy>();
         services.AddSingleton<IChatRealtime, SignalRChatRealtime>();
         services.AddSingleton<IChatPresence, RedisChatPresence>();
         services.AddHostedService<ChatPresenceWorker>();
         services.AddSingleton<IOnceGuard, RedisOnceGuard>();
         services.Configure<LiveKitOptions>(configuration.GetSection(LiveKitOptions.SectionName));
-        services.AddSingleton<CallRegistry>();
-        services.AddSingleton<ChatRateLimiter>();
+        services.AddSingleton<ICallRegistry, RedisCallRegistry>();
+        services.AddSingleton<IChatRateLimiter, RedisChatRateLimiter>();
         services.AddSingleton<ICallTokenIssuer, LiveKitTokenIssuer>();
         services.AddSingleton<LiveKitWebhookVerifier>();
-        services.AddScoped<ICallPort, CallAdapter>();
         services.AddHostedService<CallTimeoutWorker>();
         services.AddScoped<IEmailPortOut, MailAdapter>();
         services.AddScoped<IEmailNotificationService, NotificationService>();
-        services.AddScoped<NotificationSender>();
         services.AddSingleton<INotificationRealtime, SignalRNotificationRealtime>();
-        services.AddScoped<ArticleMapper>();
         services.AddSingleton<IApplicationEventPublisher, KafkaEventPublisher>();
         // Registered by hand: AddHostedService keeps only one instance per class.
         foreach (var lane in Enum.GetValues<KafkaLane>())

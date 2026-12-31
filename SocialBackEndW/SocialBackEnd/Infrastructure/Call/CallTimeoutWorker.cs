@@ -1,4 +1,5 @@
-using SocialBackEnd.Application.Ports.Inbound.Call;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Calls.Commands;
 
 namespace SocialBackEnd.Infrastructure.Call;
 
@@ -24,7 +25,9 @@ public sealed class CallTimeoutWorker : BackgroundService
             try
             {
                 using var scope = _serviceScopeFactory.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<ICallPort>().ExpireAsync(DateTimeOffset.UtcNow, stoppingToken);
+                // Runs on every server; the registry makes sure that only one of them sees a call end.
+                await scope.ServiceProvider.GetRequiredService<ICommandHandler<ExpireCallsCommand, Unit>>()
+                    .HandleAsync(new ExpireCallsCommand(DateTimeOffset.UtcNow), stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
