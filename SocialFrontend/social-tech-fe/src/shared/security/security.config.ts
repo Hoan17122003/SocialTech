@@ -25,6 +25,7 @@ export const ROUTE_SECURITY_RULES: SecurityRule[] = [
     { endpoint: '/articles/:id', authentication: authenticatedAccess },
     { endpoint: '/article/:id/update', authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.news, authentication: authenticatedAccess },
+    { endpoint: APP_ROUTES.chat, authentication: authenticatedAccess },
     { endpoint: APP_ROUTES.profile, authentication: authenticatedAccess },
     { endpoint: '/profile/:id', authentication: authenticatedAccess },
     { endpoint: '/user/:id/updateprofile', authentication: authenticatedAccess },

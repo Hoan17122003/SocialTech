@@ -3,12 +3,16 @@ using SocialBackEnd.Application.Ports.Inbound.notification;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.DTOs.Notification;
 using SocialBackEnd.Domain.Entities;
+using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Infrastructure.Notifications.Internal;
 
 namespace SocialBackEnd.Application.Notifications;
 
 public sealed class InAppNotificationService : INotification
 {
+    // shortcut: older notifications are not reachable; add paging when users ask for them.
+    private const int MaxListed = 50;
+
     private readonly INotificationRepository _notificationRepository;
     private readonly IHubContext<NotificationHub> _hubContext;
 
@@ -20,28 +24,27 @@ public sealed class InAppNotificationService : INotification
         _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
     }
 
-    public async Task SendNotificationAsync(string userId, string message, CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public async Task SendNotificationAsync(int recipientUserId, NotificationType type, int postId, int? commentId, string message, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
-
-        if (!int.TryParse(userId, out var recipientUserId))
-        {
-            throw new ArgumentException("User id must be a valid integer.", nameof(userId));
-        }
 
         var notification = new Notification
         {
             RecipientUserId = recipientUserId,
-            Message = message.Trim()
+            Type = type,
+            PostId = postId,
+            CommentId = commentId,
+            Message = Shorten(message.Trim())
         };
+        if (!await _notificationRepository.CanAddAsync(notification, cancellationToken)) return;
 
         await _notificationRepository.AddAsync(notification, cancellationToken);
         await _notificationRepository.SaveChangesAsync(cancellationToken);
 
         var payload = MapToDto(notification);
         await _hubContext.Clients
-            .Group(NotificationHub.GetUserGroupName(userId))
+            .Group(NotificationHub.GetUserGroupName(recipientUserId.ToString()))
             .SendAsync("notificationReceived", payload, cancellationToken);
     }
 
@@ -52,18 +55,16 @@ public sealed class InAppNotificationService : INotification
             .SendAsync("commentCreated", payload, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<NotificationDto>> GetNotificationsAsync(string userId, CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<NotificationDto>> GetNotificationsAsync(int userId, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-
-        if (!int.TryParse(userId, out var recipientUserId))
-        {
-            throw new ArgumentException("User id must be a valid integer.", nameof(userId));
-        }
-
-        var notifications = await _notificationRepository.GetByRecipientUserIdAsync(recipientUserId, cancellationToken);
+        var notifications = await _notificationRepository.GetByRecipientUserIdAsync(userId, MaxListed, cancellationToken);
         return notifications.Select(MapToDto).ToList();
     }
+
+    /// <inheritdoc />
+    public Task ClearAsync(int userId, CancellationToken cancellationToken = default)
+        => _notificationRepository.ClearAsync(userId, cancellationToken);
 
     public async Task<IReadOnlyList<int>> MarkAsReadAsync(int userId, IReadOnlyCollection<int> notificationIds, CancellationToken cancellationToken = default)
     {
@@ -112,9 +113,22 @@ public sealed class InAppNotificationService : INotification
     {
         return new NotificationDto(
             notification.Id,
+            notification.Type.ToString(),
+            notification.PostId,
+            notification.CommentId,
             notification.Message,
             notification.IsRead,
-            notification.CreatedAtUtc,
-            notification.ReadAtUtc);
+            // MySQL returns DateTime without a kind; without this the browser would read UTC as local time.
+            DateTime.SpecifyKind(notification.CreatedAtUtc, DateTimeKind.Utc),
+            notification.ReadAtUtc is { } readAt ? DateTime.SpecifyKind(readAt, DateTimeKind.Utc) : null);
+    }
+
+    /// <summary>Fits a text into the column without cutting an emoji in half.</summary>
+    private static string Shorten(string text)
+    {
+        if (text.Length <= Notification.MaxMessageLength) return text;
+        var length = Notification.MaxMessageLength - 1;
+        if (char.IsHighSurrogate(text[length - 1])) length--;
+        return $"{text[..length]}…";
     }
 }

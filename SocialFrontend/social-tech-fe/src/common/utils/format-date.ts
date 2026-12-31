@@ -26,6 +26,29 @@ export function formatDateTime(value?: string | Date | null) {
     }).format(date);
 }
 
+/** "5 phút trước". Computed when rendering, so it is as fresh as the last render. */
+export function formatRelativeTime(value?: string | Date | null) {
+    const date = toValidDate(value);
+
+    if (!date) {
+        return '';
+    }
+
+    const minutes = Math.round((date.getTime() - Date.now()) / 60000);
+    const formatter = new Intl.RelativeTimeFormat('vi', { numeric: 'auto' });
+
+    if (Math.abs(minutes) < 1) {
+        return 'Vừa xong';
+    }
+
+    if (Math.abs(minutes) < 60) {
+        return formatter.format(minutes, 'minute');
+    }
+
+    const hours = Math.round(minutes / 60);
+    return Math.abs(hours) < 24 ? formatter.format(hours, 'hour') : formatter.format(Math.round(hours / 24), 'day');
+}
+
 export function formatChatMessageTime(value?: string | Date | null) {
     const date = toValidDate(value);
 

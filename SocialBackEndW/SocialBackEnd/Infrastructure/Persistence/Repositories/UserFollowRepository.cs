@@ -110,12 +110,25 @@ public class UserFollowRepository : RepositoryBase<UserFollow>, IUserFollowRepos
             .ToListAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<List<int>> GetContactableIdsAsync(int userId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken = default)
+        => _context.UserFollows
+            .AsNoTracking()
+            .Where(f => f.FollowerId == userId
+                        && candidateIds.Contains(f.FollowingId)
+                        && _context.UserFollows.Any(back => back.FollowerId == f.FollowingId && back.FollowingId == userId)
+                        && !_context.UserBlocks.Any(b => (b.BlockerId == userId && b.BlockedId == f.FollowingId) || (b.BlockerId == f.FollowingId && b.BlockedId == userId)))
+            .Select(f => f.FollowingId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
     public async Task<List<User>> SearchTwoWayFollowersAsync(int userId, string query, CancellationToken cancellationToken = default)
     {
         var queryable = _usersContext
             .AsNoTracking()
             .Where(u => _context.UserFollows.Any(f => f.FollowerId == userId && f.FollowingId == u.Id)
-                     && _context.UserFollows.Any(f => f.FollowerId == u.Id && f.FollowingId == userId));
+                     && _context.UserFollows.Any(f => f.FollowerId == u.Id && f.FollowingId == userId)
+                     && !_context.UserBlocks.Any(b => (b.BlockerId == userId && b.BlockedId == u.Id) || (b.BlockerId == u.Id && b.BlockedId == userId)));
 
         if (!string.IsNullOrWhiteSpace(query))
         {

@@ -1,3 +1,4 @@
+import { formatRelativeTime } from '@/common/utils/format-date';
 import type { ToastNotification } from '@/shared/navigation/notifications/notification-center.types';
 
 type NotificationToastListProps = {
@@ -27,7 +28,7 @@ export function NotificationToastList({ items, onClick }: NotificationToastListP
                         </span>
                     </div>
                     <div className="flex items-center justify-between">
-                        <p className="text-[11px] text-[var(--muted)] opacity-80">{toast.time}</p>
+                        <p className="text-[11px] text-[var(--muted)] opacity-80">{formatRelativeTime(toast.createdAt)}</p>
                         <span className="text-[11px] font-semibold text-[var(--accent)]">Xem ngay</span>
                     </div>
                 </button>

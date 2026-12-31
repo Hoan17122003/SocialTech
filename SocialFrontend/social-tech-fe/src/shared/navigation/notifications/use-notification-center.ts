@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { APP_ROUTES } from '@/common/constants/app-routes';
+import { browserStorage } from '@/common/utils/browser-storage';
 import { useAuth } from '@/providers/auth-provider';
 import { createNotificationHubConnection } from '@/shared/api/realtime-client';
 import type {
@@ -10,11 +11,10 @@ import type {
     SignalRNotificationPayload,
     ToastNotification,
 } from '@/shared/navigation/notifications/notification-center.types';
-import {
-    readStoredNotifications,
-    toNotificationItem,
-    writeStoredNotifications,
-} from '@/shared/navigation/notifications/notification-center.utils';
+import { toNotificationItem } from '@/shared/navigation/notifications/notification-center.utils';
+
+// Earlier versions kept the list here, where the next user of the browser could read it.
+const OLD_STORAGE_KEY = 'social-tech.notifications';
 
 type NotificationHubConnection = ReturnType<typeof createNotificationHubConnection>;
 
@@ -23,7 +23,7 @@ export function useNotificationCenter() {
     const pathnameRef = useRef(pathname);
     const router = useRouter();
     const { accessToken, isHydrated, logout } = useAuth();
-    const [notifications, setNotifications] = useState<NotificationItem[]>(() => readStoredNotifications());
+    const [notifications, setNotifications] = useState<NotificationItem[]>([]);
     const [toastNotifications, setToastNotifications] = useState<ToastNotification[]>([]);
     const [isNotifOpen, setIsNotifOpen] = useState(false);
     const notifRef = useRef<HTMLDivElement>(null);
@@ -50,20 +50,11 @@ export function useNotificationCenter() {
             return;
         }
 
+        browserStorage.remove(OLD_STORAGE_KEY);
         const connection = createNotificationHubConnection();
         connectionRef.current = connection;
         let isDisposed = false;
         let hasStarted = false;
-
-        const saveNotifications = (
-            updater: NotificationItem[] | ((current: NotificationItem[]) => NotificationItem[]),
-        ) => {
-            setNotifications((current) => {
-                const nextItems = typeof updater === 'function' ? updater(current) : updater;
-                writeStoredNotifications(nextItems);
-                return nextItems;
-            });
-        };
 
         const showToastNotification = (notification: NotificationItem) => {
             const toastId = `${notification.id}-${Date.now()}`;
@@ -99,6 +90,7 @@ export function useNotificationCenter() {
                     if (notification.href) {
                         router.push(notification.href);
                     }
+                    void connection.invoke('MarkNotificationAsRead', [Number(notification.id)]).catch(() => undefined);
                     browserNotification.close();
                 };
             } catch (error) {
@@ -109,7 +101,7 @@ export function useNotificationCenter() {
         const handleNotificationReceived = (payload: SignalRNotificationPayload) => {
             const nextNotification = toNotificationItem(payload);
 
-            saveNotifications((current) => [
+            setNotifications((current) => [
                 nextNotification,
                 ...current.filter((item) => item.id !== nextNotification.id),
             ]);
@@ -120,7 +112,7 @@ export function useNotificationCenter() {
 
         const handleNotificationsRead = (notificationIds: Array<string | number>) => {
             const readIds = new Set(notificationIds.map((notificationId) => String(notificationId)));
-            saveNotifications((current) =>
+            setNotifications((current) =>
                 current.map((item) => (readIds.has(item.id) ? { ...item, isRead: true } : item)),
             );
         };
@@ -128,20 +120,21 @@ export function useNotificationCenter() {
         connection.on('notificationReceived', handleNotificationReceived);
         connection.on('notificationsRead', handleNotificationsRead);
 
+        const loadNotifications = async () => {
+            const items = (await connection.invoke('GetMyNotifications')) as SignalRNotificationPayload[];
+            if (!isDisposed) setNotifications(items.map(toNotificationItem));
+        };
+        // Whatever was sent while the connection was down is only on the server.
+        connection.onreconnected(() => {
+            loadNotifications().catch((error) => console.warn('Notifications could not be reloaded.', error));
+        });
+
         async function startConnection(hubConnection: NotificationHubConnection) {
             try {
                 await hubConnection.start();
                 hasStarted = true;
 
-                const initialNotifications = (await hubConnection.invoke(
-                    'GetMyNotifications',
-                )) as SignalRNotificationPayload[];
-
-                if (isDisposed) {
-                    return;
-                }
-
-                saveNotifications(initialNotifications.map((payload) => toNotificationItem(payload)));
+                await loadNotifications();
             } catch (error: unknown) {
                 console.error('Failed to connect to notification hub.', error);
                 const errorStr = String(error);
@@ -195,11 +188,6 @@ export function useNotificationCenter() {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    const saveNotifications = (items: NotificationItem[]) => {
-        setNotifications(items);
-        writeStoredNotifications(items);
-    };
-
     const dismissToast = (toastId: string) => {
         const timeoutId = toastTimeoutsRef.current.get(toastId);
         if (timeoutId) {
@@ -210,67 +198,36 @@ export function useNotificationCenter() {
         setToastNotifications((current) => current.filter((item) => item.toastId !== toastId));
     };
 
-    const markNotificationsAsRead = async (notificationIds: number[]) => {
-        if (notificationIds.length === 0) {
-            return;
-        }
-
+    /** The server answers with "notificationsRead" on every open tab, which is what updates the list. */
+    const handleMarkRead = async (ids: string[]) => {
+        const unreadIds = notifications
+            .filter((item) => !item.isRead && ids.includes(item.id))
+            .map((item) => Number(item.id));
+        if (unreadIds.length === 0) return;
         try {
-            const connection = connectionRef.current;
-            if (!connection) {
-                return;
-            }
-
-            await connection.invoke('MarkNotificationAsRead', notificationIds);
+            await connectionRef.current?.invoke('MarkNotificationAsRead', unreadIds);
         } catch (error) {
             console.error('Failed to mark notifications as read.', error);
         }
     };
 
-    const handleMarkAllRead = async () => {
-        const unreadNotificationIds = notifications.filter((item) => !item.isRead).map((item) => Number(item.id));
+    const handleMarkAllRead = () => handleMarkRead(notifications.map((item) => item.id));
 
-        await markNotificationsAsRead(unreadNotificationIds);
-        saveNotifications(notifications.map((item) => ({ ...item, isRead: true })));
-    };
-
-    const handleClearAll = () => {
-        saveNotifications([]);
-    };
-
-    const handleToggleRead = async (id: string) => {
-        const targetNotification = notifications.find((item) => item.id === id);
-        if (targetNotification && !targetNotification.isRead) {
-            await markNotificationsAsRead([Number(id)]);
-        }
-
-        saveNotifications(notifications.map((item) => (item.id === id ? { ...item, isRead: !item.isRead } : item)));
-    };
-
-    const handleNotificationPanelToggle = async () => {
-        const nextIsOpen = !isNotifOpen;
-        setIsNotifOpen(nextIsOpen);
-
-        if (!nextIsOpen) {
-            return;
-        }
-
-        const unreadNotificationIds = notifications.filter((item) => !item.isRead).map((item) => Number(item.id));
-
-        await markNotificationsAsRead(unreadNotificationIds);
-
-        if (unreadNotificationIds.length > 0) {
-            saveNotifications(notifications.map((item) => ({ ...item, isRead: true })));
+    const handleClearAll = async () => {
+        const connection = connectionRef.current;
+        if (!connection || !window.confirm('Xóa toàn bộ thông báo?')) return;
+        try {
+            await connection.invoke('ClearMyNotifications');
+            setNotifications([]);
+        } catch (error) {
+            console.error('Failed to clear notifications.', error);
         }
     };
+
+    const handleNotificationPanelToggle = () => setIsNotifOpen(!isNotifOpen);
 
     const handleNotificationClick = (item: NotificationItem) => {
-        saveNotifications(
-            notifications.map((notification) =>
-                notification.id === item.id ? { ...notification, isRead: true } : notification,
-            ),
-        );
-
+        void handleMarkRead([item.id]);
         if (item.href) {
             router.push(item.href);
         }
@@ -288,7 +245,7 @@ export function useNotificationCenter() {
         handleMarkAllRead,
         handleNotificationClick,
         handleNotificationPanelToggle,
-        handleToggleRead,
+        handleMarkRead,
         isNotifOpen,
         notifRef,
         toastNotifications,

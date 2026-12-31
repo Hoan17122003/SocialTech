@@ -1,12 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SocialBackEnd.Application.Ports.Inbound.Call;
 using SocialBackEnd.Application.Ports.Inbound.Chat;
 using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.chat;
-using SocialBackEnd.Common.DTOs.Chat;
 using SocialBackEnd.Common.Models;
-using SocialBackEnd.Common.Models.chat;
 
 namespace SocialBackEnd.Presentation.Controllers;
 
@@ -15,6 +14,9 @@ namespace SocialBackEnd.Presentation.Controllers;
 [ApiController]
 public sealed class ChatController : ControllerBase
 {
+    // Five 10 MB images plus multipart overhead.
+    private const long MaxUploadBytes = 52 * 1024 * 1024;
+
     private readonly IChatPort _chatPort;
 
     public ChatController(IChatPort chatPort)
@@ -22,133 +24,131 @@ public sealed class ChatController : ControllerBase
         _chatPort = chatPort ?? throw new ArgumentNullException(nameof(chatPort));
     }
 
+    // GlobalExceptionMiddleware turns this exception into 403.
+    private int UserId => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)
+        ? userId
+        : throw new UnauthorizedAccessException("Token không chứa user id hợp lệ.");
+
     [HttpGet("inbox")]
     public async Task<IActionResult> GetInbox([FromQuery] Paganation paganation, CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
+        => Success(await _chatPort.GetInboxAsync(UserId, paganation, cancellationToken));
 
-        var result = await _chatPort.GetInboxAsync(userId, paganation, cancellationToken);
-        return Ok(ApiResponse<IReadOnlyList<ConvertstationResultModel>>.Ok(result));
+    [HttpGet("conversations/{conversationKey:guid}")]
+    public async Task<IActionResult> GetConversation(Guid conversationKey, CancellationToken cancellationToken)
+        => Success(await _chatPort.GetConversationAsync(UserId, conversationKey, cancellationToken));
+
+    [HttpPut("conversations/{conversationKey:guid}/mute")]
+    public async Task<IActionResult> SetMuted(Guid conversationKey, [FromBody] SetMutedRequest request, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetMutedAsync(UserId, conversationKey, request.IsMuted, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpPut("blocks/{targetPublicId:guid}")]
+    public async Task<IActionResult> Block(Guid targetPublicId, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetBlockedAsync(UserId, targetPublicId, true, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpDelete("blocks/{targetPublicId:guid}")]
+    public async Task<IActionResult> Unblock(Guid targetPublicId, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetBlockedAsync(UserId, targetPublicId, false, cancellationToken);
+        return Success(true);
+    }
+
+    /// <summary>Declines or leaves a call. HTTP and not the hub, because only an HTTP request survives the closing of the page.</summary>
+    [HttpPost("calls/{callId:guid}/exit")]
+    public async Task<IActionResult> ExitCall(Guid callId, [FromServices] ICallPort callPort)
+    {
+        await callPort.ExitAsync(UserId, callId, CancellationToken.None);
+        return Success(true);
     }
 
     [HttpGet("messages")]
     public async Task<IActionResult> GetMessages(
-        [FromQuery] string conversationKey,
+        [FromQuery] Guid conversationKey,
         [FromQuery] int take = 50,
         [FromQuery] DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
+        => Success(await _chatPort.GetMessagesAsync(UserId, conversationKey, take, beforeUtc, cancellationToken));
 
-        var result = await _chatPort.GetMessagesAsync(userId, conversationKey, take, beforeUtc, cancellationToken);
-        return Ok(ApiResponse<IReadOnlyList<ChatMessageDto>>.Ok(result));
+    [HttpGet("messages/search")]
+    public async Task<IActionResult> SearchMessages(
+        [FromQuery] Guid conversationKey,
+        [FromQuery] string query,
+        [FromQuery] int take = 50,
+        CancellationToken cancellationToken = default)
+        => Success(await _chatPort.SearchMessagesAsync(UserId, conversationKey, query, take, cancellationToken));
+
+    /// <summary>Fallback for clients whose WebSocket is down; the hub method is the normal path.</summary>
+    [HttpPost("messages")]
+    public async Task<IActionResult> SendMessage([FromBody] SendMessageRequest request, CancellationToken cancellationToken)
+        => Success(await _chatPort.SendMessageAsync(UserId, request, cancellationToken));
+
+    [HttpPut("messages")]
+    public async Task<IActionResult> EditMessage([FromBody] EditMessageRequest request, CancellationToken cancellationToken)
+        => Success(await _chatPort.EditMessageAsync(UserId, request, cancellationToken));
+
+    // POST because many proxies drop the body of DELETE requests.
+    [HttpPost("messages/delete")]
+    public async Task<IActionResult> DeleteMessage([FromBody] DeleteMessageRequest request, CancellationToken cancellationToken)
+        => Success(await _chatPort.DeleteMessageAsync(UserId, request, cancellationToken));
+
+    [HttpPut("messages/reaction")]
+    public async Task<IActionResult> SetReaction([FromBody] SetReactionRequest request, CancellationToken cancellationToken)
+    {
+        await _chatPort.SetReactionAsync(UserId, request, cancellationToken);
+        return Success(true);
     }
+
+    [HttpPost("images")]
+    [RequestSizeLimit(MaxUploadBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxUploadBytes)]
+    public async Task<IActionResult> UploadImages([FromForm] List<IFormFile> files, CancellationToken cancellationToken)
+        => Success(await _chatPort.UploadImagesAsync(UserId, files, cancellationToken));
+
+    [HttpPost("direct")]
+    public async Task<IActionResult> OpenDirect([FromBody] OpenDirectConversationRequest request, CancellationToken cancellationToken)
+        => Success(await _chatPort.OpenDirectAsync(UserId, request.TargetPublicId, cancellationToken));
+
+    [HttpPost("groups")]
+    public async Task<IActionResult> CreateGroup([FromBody] CreateGroupConversationRequest request, CancellationToken cancellationToken)
+        => Success(await _chatPort.CreateGroupAsync(UserId, request, cancellationToken));
+
+    [HttpPut("groups/{conversationKey:guid}/title")]
+    public async Task<IActionResult> RenameGroup(Guid conversationKey, [FromBody] RenameGroupRequest request, CancellationToken cancellationToken)
+    {
+        await _chatPort.RenameGroupAsync(UserId, conversationKey, request.Title, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpPost("groups/{conversationKey:guid}/members")]
+    public async Task<IActionResult> AddGroupMembers(Guid conversationKey, [FromBody] AddGroupMembersRequest request, CancellationToken cancellationToken)
+    {
+        await _chatPort.AddGroupMembersAsync(UserId, conversationKey, request.ParticipantPublicIds, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpDelete("groups/{conversationKey:guid}/members/{memberUserId:int}")]
+    public async Task<IActionResult> RemoveGroupMember(Guid conversationKey, int memberUserId, CancellationToken cancellationToken)
+    {
+        await _chatPort.RemoveGroupMemberAsync(UserId, conversationKey, memberUserId, cancellationToken);
+        return Success(true);
+    }
+
+    [HttpGet("conversations/{conversationKey:guid}/members")]
+    public async Task<IActionResult> GetMembers(Guid conversationKey, CancellationToken cancellationToken)
+        => Success(await _chatPort.GetMembersAsync(UserId, conversationKey, cancellationToken));
 
     [HttpPost("nickname")]
     public async Task<IActionResult> SetNickName([FromBody] RequestSetNickName request, CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
-
-        var result = await _chatPort.SetNickNameAsync(userId, request, cancellationToken);
-        return Ok(ApiResponse<string>.Ok(result));
-    }
-
-    [HttpPost("direct/send")]
-    public async Task<IActionResult> SendDirectMessage(
-        [FromBody] SendDirectMessageRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
-
-        var result = await _chatPort.SendDirectMessageAsync(userId, request, cancellationToken);
-        return Ok(ApiResponse<ChatSendResult>.Ok(result));
-    }
-
-    // [HttpGet("messages/search")]
-    // public async Task<IActionResult> SearchMessages(
-    //     [FromQuery] string conversationKey, [FromQuery] string query,
-    //     [FromQuery] int take = 50, CancellationToken cancellationToken = default)
-    // {
-    //     if (!TryGetUserId(out var userId)) return Unauthorized();
-    //     var result = await _chatPort.SearchMessagesAsync(userId, conversationKey, query, take, cancellationToken);
-    //     return Ok(ApiResponse<IReadOnlyList<ChatMessageDto>>.Ok(result));
-    // }
-
-    [HttpPost("community/send")]
-    public async Task<IActionResult> SendCommunityMessage(
-        [FromBody] SendCommunityMessageRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
-
-        var result = await _chatPort.SendCommunityMessageAsync(userId, request, cancellationToken);
-        return Ok(ApiResponse<ChatSendResult>.Ok(result));
-    }
-
-    [HttpPost("group")]
-    public async Task<IActionResult> CreateGroup([FromBody] CreateGroupConversationRequest request, CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId)) return Unauthorized();
-        return Ok(ApiResponse<ChatConversationSummaryDto>.Ok(await _chatPort.CreateGroupAsync(userId, request, cancellationToken)));
-    }
-
-    [HttpPost("group/send")]
-    public async Task<IActionResult> SendGroupMessage([FromBody] SendGroupMessageRequest request, CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId)) return Unauthorized();
-        return Ok(ApiResponse<ChatSendResult>.Ok(await _chatPort.SendGroupMessageAsync(userId, request, cancellationToken)));
-    }
+        => Success(await _chatPort.SetNickNameAsync(UserId, request, cancellationToken));
 
     [HttpGet("candidates")]
     public async Task<IActionResult> GetCandidates([FromQuery] string? query, CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized(ApiResponse<string>.Fail("Token khong chua user id hop le."));
-        }
+        => Success(await _chatPort.SearchCandidatesAsync(UserId, query ?? string.Empty, cancellationToken));
 
-        var result = await _chatPort.SearchCandidatesAsync(userId, query ?? "", cancellationToken);
-        return Ok(ApiResponse<IReadOnlyList<DetailUserFollow>>.Ok(result));
-    }
-
-    private bool TryGetUserId(out int userId)
-    {
-        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        return int.TryParse(userIdClaim, out userId);
-    }
-
-    [HttpPut("message/edit")]
-    public async Task<IActionResult> EditMessage([FromBody] EditMessageRequest request)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized("Token không chứa user id hợp lệ.");
-        }
-        return Ok();
-    }
-
-    [HttpDelete("message/delete/${messageId:int}")]
-    public async Task<IActionResult> DeleteMessage([FromRoute] int messageId)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized("Token không chứa user id hợp lệ.");
-        }
-        return Ok();
-    }
+    private OkObjectResult Success<T>(T data) => Ok(ApiResponse<T>.Ok(data));
 }

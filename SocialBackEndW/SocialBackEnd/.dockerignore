@@ -1,0 +1,9 @@
+# Secrets are mounted at run time and must never become part of an image.
+.env*
+.git
+.vscode
+.codex-build
+bin
+obj
+minio-data
+wwwroot

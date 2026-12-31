@@ -2,6 +2,7 @@ namespace SocialBackEnd.Common.Models.Article;
 
 public record CommentOfArticleModelView
 {
+    public int Id { get; init; }
     public CommentAuthorModelView AuthorOfComment { get; init; }
     public string Content { get; init; }
     public List<string> Attachments { get; init; } = new List<string>();

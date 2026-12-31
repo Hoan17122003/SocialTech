@@ -1,69 +1,114 @@
-import type { ApiResponse } from '@/common/types/api';
+export const CONVERSATION_KIND = { direct: 1, community: 2, group: 3 } as const;
+export const MESSAGE_KIND = { user: 1, call: 2 } as const;
 
-export type ChatConversationType = 'Direct' | 'Community';
+// Must match AllowedReactions in the backend ChatAdapter.
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡'] as const;
+export const MAX_IMAGES = 5;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const MAX_MESSAGE_LENGTH = 4000;
+export const MAX_CALL_MEMBERS = 20;
 
-export type ChatConversationSummary = {
+export type Conversation = {
     conversationKey: string;
-    conversationType: ChatConversationType;
-    publicTargetUserID?: string | null;
-    communityId?: number | null;
-    title?: string | null;
-    nickName?: string | null;
-    lastMessagePreview?: string | null;
-    lastMessageAtUtc?: string | null;
+    kind: number;
+    communityId: number | null;
+    publicTargetUserID: string | null;
+    title: string | null;
+    nickName: string | null;
+    lastMessagePreview: string | null;
+    lastMessageSenderUserId: number | null;
+    lastMessageAtUtc: string | null;
+    memberCount: number;
+    isOwner: boolean;
+    isOnline: boolean;
+    lastSeenAtUtc: string | null;
+    unreadCount: number;
+    isMuted: boolean;
+    // Blocked by the current user; the server does not report the opposite case.
+    isBlocked: boolean;
+    avatarUrl: string | null;
 };
 
-export type RequestSetNickName = {
-    conversationKey: string;
-    nickName: string;
-    userIdTarget?: number | null;
-};
+export type ChatAttachment = { key: string; url: string };
+export type ChatReaction = { userId: string; emoji: string };
+export type ChatReply = { messageId: string; sentAtUtc: string; senderName: string; preview: string };
 
 export type ChatMessage = {
     messageId: string;
     conversationKey: string;
+    clientMessageId: string | null;
+    kind: number;
     senderId: string;
+    senderPublicId: string;
     senderName: string;
-    // Bổ sung senderNickName: Biệt danh của người gửi trong cuộc trò chuyện (nếu có)
-    senderNickName?: string | null;
+    senderNickName: string | null;
+    senderAvatarUrl: string | null;
     content: string;
+    attachments: ChatAttachment[];
+    replyTo: ChatReply | null;
+    reactions: ChatReaction[];
     sentAtUtc: string;
     isEdited: boolean;
     isDeleted: boolean;
+    // Exists only on this device, until the server confirms the message.
+    status?: 'sending' | 'failed';
+    error?: string;
 };
 
-export type ChatSendResult = {
-    conversationCreated: boolean;
-    conversationKey: string;
-    message: ChatMessage;
-};
-
-export type SendDirectMessageRequest = {
-    targetPublicId: string
-    content: string;
-    clientMessageId?: string;
-};
-
-export type SendCommunityMessageRequest = {
-    communityId: number;
-    content: string;
-    clientMessageId?: string;
-};
-
-export type EditChatMessageRequest = {
-    conversationKey: string;
-    messageId: string;
-    newContent: string;
-};
-
-export type ChatInboxResponse = ApiResponse<ChatConversationSummary[]>;
-export type ChatMessagesResponse = ApiResponse<ChatMessage[]>;
-export type ChatSendResponse = ApiResponse<ChatSendResult>;
-
-export type DetailUserFollow = {
+export type ChatMember = {
+    userId: number;
     publicId: string;
-    avatar: string;
     displayName: string;
+    nickName: string | null;
+    avatarUrl: string | null;
+    isOwner: boolean;
+    isOnline: boolean;
+    lastSeenAtUtc: string | null;
+    lastReadAtUtc: string | null;
 };
 
-export type ChatCandidatesResponse = ApiResponse<DetailUserFollow[]>;
+export type ChatMessageRef = { messageId: string; sentAtUtc: string };
+
+export type SendMessageRequest = {
+    conversationKey: string;
+    content: string;
+    clientMessageId: string;
+    replyTo: ChatMessageRef | null;
+    attachmentKeys: string[];
+};
+
+export type ChatSearchResult = {
+    totalMessages: number;
+    totalWords: number;
+    items: { messageId: string; sentAtUtc: string; senderName: string; snippet: string }[];
+};
+
+export type ChatCandidate = { publicId: string; avatar: string; displayName: string };
+
+export type CallJoin = {
+    callId: string;
+    conversationKey: string;
+    isVideo: boolean;
+    isDirect: boolean;
+    callerUserId: number;
+    serverUrl: string;
+    token: string;
+};
+
+export type CallIncoming = {
+    callId: string;
+    conversationKey: string;
+    isVideo: boolean;
+    isDirect: boolean;
+    conversationTitle: string | null;
+    callerName: string;
+};
+
+export type CallUpdated = {
+    callId: string;
+    conversationKey: string;
+    userId: number;
+    state: 'ringing' | 'joined' | 'declined' | 'missed' | 'left';
+    isEnded: boolean;
+};

@@ -2,7 +2,7 @@ export interface NotificationItem {
     id: string;
     title: string;
     description: string;
-    time: string;
+    createdAt: string | null;
     isRead: boolean;
     type: 'info' | 'success' | 'warning' | 'article' | 'comment';
     href?: string | null;
@@ -15,7 +15,6 @@ export type SignalRNotificationPayload = {
     message?: string | null;
     content?: string | null;
     body?: string | null;
-    time?: string | null;
     createdAt?: string | null;
     createdAtUtc?: string | null;
     readAtUtc?: string | null;
@@ -25,9 +24,8 @@ export type SignalRNotificationPayload = {
     type?: string | null;
     category?: string | null;
     kind?: string | null;
-    href?: string | null;
-    url?: string | null;
-    link?: string | null;
+    postId?: number | null;
+    commentId?: number | null;
 };
 
 

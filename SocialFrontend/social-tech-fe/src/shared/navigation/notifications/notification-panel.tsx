@@ -7,7 +7,7 @@ type NotificationPanelProps = {
     onClearAll: () => void;
     onItemClick: (item: NotificationItem) => void;
     onMarkAllRead: () => void;
-    onToggleRead: (id: string) => Promise<void>;
+    onMarkRead: (id: string) => void;
     unreadCount: number;
 };
 
@@ -17,7 +17,7 @@ export function NotificationPanel({
     onClearAll,
     onItemClick,
     onMarkAllRead,
-    onToggleRead,
+    onMarkRead,
     unreadCount,
 }: NotificationPanelProps) {
     if (!isOpen) {
@@ -80,17 +80,14 @@ export function NotificationPanel({
                         <p className="text-xs font-medium text-[var(--muted)]">Hộp thư thông báo trống</p>
                     </div>
                 ) : (
-                    items.map((item, index, items) => {
-                        // console.log(`index ${index} item ${item.time}`);
-                        return (
-                            <NotificationListItem
-                                key={item.id}
-                                item={item}
-                                onClick={onItemClick}
-                                onToggleRead={onToggleRead}
-                            />
-                        );
-                    })
+                    items.map((item) => (
+                        <NotificationListItem
+                            key={item.id}
+                            item={item}
+                            onClick={onItemClick}
+                            onMarkRead={onMarkRead}
+                        />
+                    ))
                 )}
             </div>
         </div>

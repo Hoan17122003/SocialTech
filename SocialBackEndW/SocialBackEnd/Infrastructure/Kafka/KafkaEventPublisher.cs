@@ -1,7 +1,9 @@
+using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
 using SocialBackend.Common.Events;
+using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Domain.Entities;
@@ -83,6 +85,32 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
             cancellationToken
         );
     }
+
+    public Task PublishChatMessageSentAsync(ChatMessageSentIntegrationEvent payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        // Use ConversationKey as the Kafka partition key so all messages of the same conversation
+        // are routed to the same partition and processed in FIFO order.
+        return PublishAsync(_options.Topics.ChatMessageSent,
+            payload,
+            payload.ConversationKey.ToString(),
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc />
+    public Task PublishDeadLetterAsync(string sourceTopic, string? key, string value, string error, CancellationToken cancellationToken = default)
+        => _producer.ProduceAsync(_options.Topics.DeadLetter, new Message<string, string>
+        {
+            Key = key ?? string.Empty,
+            Value = value,
+            Headers = new Headers
+            {
+                { "source-topic", Encoding.UTF8.GetBytes(sourceTopic) },
+                { "error", Encoding.UTF8.GetBytes(error) }
+            }
+        }, cancellationToken);
 
     private async Task PublishAsync<TPayload>(string topic, TPayload payload, string? key, CancellationToken cancellationToken)
     {

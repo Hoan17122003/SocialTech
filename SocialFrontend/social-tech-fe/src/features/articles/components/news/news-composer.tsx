@@ -33,7 +33,7 @@ export function NewComposer() {
             <SectionShell
                 eyebrow=""
                 title="News"
-                description="Luồng bài viết cộng đồng: xem nhanh, tương tác nhanh, chỉ mở chi tiết khi bài có nội dung đầy đủ."
+                description=""
             >
                 <NewsFilters
                     categories={NEWS_CATEGORIES as unknown as string[]}
@@ -42,12 +42,6 @@ export function NewComposer() {
                     onTabChange={setActiveTab}
                     onSearchChange={setSearchQuery}
                 />
-                <div className="mt-4 flex items-center gap-2 text-[11px] text-[var(--muted)]">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    {isDemoMode
-                        ? 'Đang hiển thị dữ liệu demo vì API chưa có bài phù hợp.'
-                        : 'Đang lấy dữ liệu từ API.'}
-                </div>
                 {loading ? (
                     <NewsLoading />
                 ) : filteredArticles.length === 0 ? (
@@ -75,7 +69,8 @@ export function NewComposer() {
                             onOpenReactionPicker: interactions.openReactionPicker,
                             onScheduleCloseReactionPicker: interactions.scheduleCloseReactionPicker,
                             onClearReaction: (articleId) => void interactions.clearArticleReaction(articleId),
-                            onSelectReaction: (articleId, reaction) => void interactions.selectReaction(articleId, reaction),
+                            onSelectReaction: (articleId, reaction) =>
+                                void interactions.selectReaction(articleId, reaction),
                             onToggleComments: (articleId) =>
                                 interactions.setCommentArticleId((current) =>
                                     current === articleId ? null : articleId,
@@ -85,8 +80,7 @@ export function NewComposer() {
                                     ...current,
                                     [articleId]: value,
                                 })),
-                            onSubmitComment: (event, article) =>
-                                void interactions.submitComment(event, article),
+                            onSubmitComment: (event, article) => void interactions.submitComment(event, article),
                         }}
                     />
                 )}

@@ -2,13 +2,29 @@ using SocialBackEnd.Domain.Entities;
 
 namespace SocialBackEnd.Application.Ports.Outbound.Chat;
 
+public sealed record ChatReaction(Guid MessageId, int UserId, string Emoji);
+
 public interface IChatMessageStore
 {
     Task AppendAsync(ChatMessage message, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ChatMessage>> GetLatestAsync(
-        string conversationKey,
+        Guid conversationKey,
         int take,
         DateTimeOffset? beforeUtc = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Reads one message by its full primary key; null when it does not exist.</summary>
+    Task<ChatMessage?> FindAsync(Guid conversationKey, DateTimeOffset sentAtUtc, Guid messageId, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists the edited or deleted state of an existing message.</summary>
+    Task UpdateAsync(ChatMessage message, CancellationToken cancellationToken = default);
+
+    /// <summary>Counts messages from other users after the given time, stopping at <paramref name="limit"/>.</summary>
+    Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>Sets the user's single reaction on a message; null removes it.</summary>
+    Task SetReactionAsync(Guid conversationKey, Guid messageId, int userId, string? emoji, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ChatReaction>> GetReactionsAsync(Guid conversationKey, IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken = default);
 }

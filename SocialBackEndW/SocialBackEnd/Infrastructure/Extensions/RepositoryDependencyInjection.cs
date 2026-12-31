@@ -30,6 +30,7 @@ public static class RepositoryDependencyInjection
         services.AddScoped<ICommentVoteRepository, CommentVoteRepository>();
         services.AddScoped<IContentReportRepository, ContentReportRepository>();
         services.AddScoped<IUserFollowRepository, UserFollowRepository>();
+        services.AddScoped<IUserBlockRepository, UserBlockRepository>();
         services.AddScoped<IChatConverstationParticipantRepository, ChatConversationParticipantRepository>();
         services.AddScoped<IChatConversationRepository, ChatConversationRepository>();
         services.AddScoped<IUserLoginRepository, IpLoginRepository>();

@@ -161,13 +161,13 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<string> Validate(int userId)
-    {
-        return await DbContext.Users
-            .Where(x => x.Id == userId)
-            .Select(x => x.Email)
-            .FirstOrDefaultAsync();
-    }
+    // public async Task<string> Validate(int userId)
+    // {
+    //     return await DbContext.Users
+    //         .Where(x => x.Id == userId)
+    //         .Select(x => x.Email)
+    //         .FirstOrDefaultAsync();
+    // }
 
     public async Task<User?> UserIsExists(
         string? email,
@@ -207,6 +207,13 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
             .Where(x => x.PublicId == publicId)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    /// <summary>Loads users by public id with one query; unknown ids are skipped.</summary>
+    public Task<List<User>> GetByPublicIdsAsync(IReadOnlyCollection<Guid> publicIds, CancellationToken cancellationToken = default)
+        => DbContext.Users
+            .AsNoTracking()
+            .Where(x => publicIds.Contains(x.PublicId))
+            .ToListAsync(cancellationToken);
 
     public Task<List<User>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken cancellationToken = default)
     {

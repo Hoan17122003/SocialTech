@@ -6,8 +6,6 @@ public sealed record GeminiGenerateRequest
 
     public string? SystemInstruction { get; init; }
 
-    public string? Model { get; init; }
-
     public float? Temperature { get; init; }
 
     public int? MaxOutputTokens { get; init; }

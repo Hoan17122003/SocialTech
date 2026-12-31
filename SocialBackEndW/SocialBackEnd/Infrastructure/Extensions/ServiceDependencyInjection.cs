@@ -28,6 +28,10 @@ using SocialBackEnd.Application.Ports.Inbound.notification;
 using SocialBackEnd.Application.Ports.Inbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Infrastructure.chat;
+using Microsoft.AspNetCore.SignalR;
+using SocialBackEnd.Application.Ports.Inbound.Call;
+using SocialBackEnd.Application.Ports.Outbound.Call;
+using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Application.Ports.Outbound.UoW;
 using SocialBackEnd.Infrastructure.Persistence.Repositories;
 
@@ -46,7 +50,19 @@ public static class ServiceDependencyInjection
         services.AddHttpClient<IEmailAccessTokenProvider, OAuth2AccessTokenProvider>();
         services.AddScoped<IUserPort, UserAdapaterPort>();
         services.AddScoped<IChatPort, ChatAdapter>();
-        services.AddScoped<IChatConversationSummaryBuilder, ChatConversationSummaryBuilder>();
+        services.AddScoped<ChatAccessPolicy>();
+        services.AddScoped<ChatSideEffectProcessor>();
+        services.AddSingleton<IChatRealtime, SignalRChatRealtime>();
+        services.AddSingleton<IChatPresence, RedisChatPresence>();
+        services.AddHostedService<ChatPresenceWorker>();
+        services.AddSingleton<IChatOnceGuard, RedisChatOnceGuard>();
+        services.Configure<LiveKitOptions>(configuration.GetSection(LiveKitOptions.SectionName));
+        services.AddSingleton<CallRegistry>();
+        services.AddSingleton<ChatRateLimiter>();
+        services.AddSingleton<ICallTokenIssuer, LiveKitTokenIssuer>();
+        services.AddSingleton<LiveKitWebhookVerifier>();
+        services.AddScoped<ICallPort, CallAdapter>();
+        services.AddHostedService<CallTimeoutWorker>();
         services.AddScoped<IEmailPortOut, MailAdapter>();
         services.AddScoped<IEmailNotificationService, NotificationService>();
         services.AddScoped<INotification, InAppNotificationService>();
@@ -74,7 +90,7 @@ public static class ServiceDependencyInjection
         services.AddScoped<IArticlePort, ArticleAdapterPort>();
         services.AddScoped<ICacheInternal, CacheAdapter>();
         services.AddSingleton<ICassandraSessionProvider, CassandraSessionProvider>();
-        services.AddScoped<IChatMessageStore, CassandraChatMessageStore>();
+        services.AddSingleton<IChatMessageStore, CassandraChatMessageStore>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<ChatMessageSideEffectQueue>();
         services.AddSingleton<IChatMessageSideEffectQueue>(sp => sp.GetRequiredService<ChatMessageSideEffectQueue>());
@@ -143,7 +159,17 @@ public static class ServiceDependencyInjection
         services.AddSignalR(options =>
         {
             options.EnableDetailedErrors = true;
-        });
+        })
+        .AddHubOptions<ChatHub>(options =>
+        {
+            // ChatHubErrorFilter forwards business errors; everything else stays hidden from clients.
+            options.EnableDetailedErrors = false;
+            options.AddFilter<ChatHubErrorFilter>();
+        })
+        // Without it an event only reaches users connected to the server that sent it.
+        .AddStackExchangeRedis(
+            configuration.GetSection("RedisCacheSettings:Configuration").Value ?? string.Empty,
+            options => options.Configuration.ChannelPrefix = RedisChannel.Literal("socialtech"));
 
         return services;
     }

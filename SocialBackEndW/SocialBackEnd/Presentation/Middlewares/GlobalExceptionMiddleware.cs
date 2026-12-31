@@ -63,6 +63,9 @@ public sealed class GlobalExceptionMiddleware
             ConflicException conflicException => (
                 HttpStatusCode.Conflict,
                 ApiResponse<object>.Fail(conflicException.Message)),
+            TooManyRequestsException tooManyRequestsException => (
+                HttpStatusCode.TooManyRequests,
+                ApiResponse<object>.Fail(tooManyRequestsException.Message)),
             UnauthorizedAccessException unauthorizedAccessException => (
                 HttpStatusCode.Forbidden,
                 ApiResponse<object>.Fail(unauthorizedAccessException.Message)),

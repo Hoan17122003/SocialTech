@@ -56,7 +56,6 @@ public sealed class GeminiArticleAdapter : GeminiAdapter, IGeminiArticlePort
         var config = new GeminiGenerateRequest
         {
             Prompt = prompt,
-            Model = Constant.GeminiConfigModel25Flash.Model,
             Temperature = Constant.GeminiConfigModel25Flash.Temperature,
             MaxOutputTokens = Constant.GeminiConfigModel25Flash.MaxOutputTokens,
             SystemInstruction = Constant.GeminiConfigModel25Flash.SystemInstructionGenerateValidateContent,
@@ -103,7 +102,6 @@ public sealed class GeminiArticleAdapter : GeminiAdapter, IGeminiArticlePort
         var config = new GeminiGenerateRequest
         {
             Prompt = prompt,
-            Model = Constant.GeminiConfigModel25Flash.Model,
             Temperature = Constant.GeminiConfigModel25Flash.Temperature,
             MaxOutputTokens = Constant.GeminiConfigModel25Flash.MaxOutputTokens,
             SystemInstruction = Constant.GeminiConfigModel25Flash.SystemInstructionGenerateValidateContent

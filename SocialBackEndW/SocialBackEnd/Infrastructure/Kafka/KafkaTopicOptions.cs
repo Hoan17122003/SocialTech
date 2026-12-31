@@ -11,5 +11,9 @@ public sealed class KafkaTopicOptions
 
     public string ArticleCreate { set; get; } = "socialTech.article-create-event";
     public string CommentCreate { set; get; } = "socialTech.comment-create-event";
+    public string ChatMessageSent { set; get; } = "socialTech.chat-message-sent-event";
+
+    // Records that could not be handled. Someone has to look at them; nothing consumes this topic.
+    public string DeadLetter { get; set; } = "socialtech.dead-letter";
     public string DebeziumCdc { set; get; } = "social_service.SocialTechDatabase.OutBoxMessages";
 }

@@ -29,7 +29,8 @@ public class Program
             options.AddPolicy("FrontendDev", policy =>
             {
                 policy
-                    .WithOrigins("http://localhost:3000", "https://localhost:3000")
+                    .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+                        ?? ["http://localhost:3000", "https://localhost:3000"])
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials();

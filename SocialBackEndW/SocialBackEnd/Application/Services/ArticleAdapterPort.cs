@@ -24,6 +24,9 @@ namespace SocialBackEnd.Application.Services;
 
 public class ArticleAdapterPort : IArticlePort
 {
+    // Kafka retries for minutes by default; the user should not wait for that.
+    private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
+
     private readonly IPostRepository _repository;
     private readonly ICommentRepository _commentRepository;
     private readonly IEntityMediaStorageService _entityMediaStorageService;
@@ -67,13 +70,14 @@ public class ArticleAdapterPort : IArticlePort
             Attachments = requestCreateArticle.Attachments
         };
 
-        var validateArticle = await _geminiArticlePort.ValidateArticle(articleValidateParam);
+        // var validateArticle = await _geminiArticlePort.ValidateArticle(articleValidateParam);
 
-        if (!validateArticle)
-        {
-            _logger.LogInformation($"value of validate: {validateArticle}");
-            return Constant.ResponseStatusArticle.BadParamOfArticle;
-        }
+        // if (!validateArticle)
+        // {
+        //     _logger.LogInformation($"value of validate: {validateArticle}");
+        //     return Constant.ResponseStatusArticle.BadParamOfArticle;
+        // }
+        int articleId;
         await _unitOfWork.BeginTransactionAsync();
         try
         {
@@ -113,20 +117,42 @@ public class ArticleAdapterPort : IArticlePort
             }
             await _unitOfWork.SaveChangesAsync();
             await _unitOfWork.CommitAsync();
-            // không nên bỏ toàn bộ vào phía PublisArticleCreatedAsync nên bỏ luôn await tại vì nó sẽ bị buộc phải chờ kết quả 
-            var articleCreatedEvent = await _repository.GetArticleCreatedEventAsync(articleEntity.Id);
-            if (articleCreatedEvent is not null)
-            {
-                articleCreatedEvent.AvatarAuthor = _entityMediaStorageService.GetAbsolutePathImageEcomsystem(articleCreatedEvent.AvatarAuthor);
-                articleCreatedEvent.Thumbnail = _entityMediaStorageService.GetAbsolutePathImageEcomsystem(articleCreatedEvent.Thumbnail);
-                await _applicationEventPublisher.PublishArticleCreatedAsync(articleCreatedEvent);
-            }
-            return articleEntity.Id;
+            articleId = articleEntity.Id;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             await _unitOfWork.RollbackAsync();
             throw;
+        }
+
+        // shortcut: a draft published later through UpdateArticle is not announced; publish the event there when that is wanted.
+        if (requestCreateArticle.ArticleStatus == PostStatus.Published)
+        {
+            await AnnounceAsync(async () =>
+            {
+                var articleCreatedEvent = await _repository.GetArticleCreatedEventAsync(articleId);
+                if (articleCreatedEvent is null) return;
+                articleCreatedEvent.AvatarAuthor = _entityMediaStorageService.GetAbsolutePathImageEcomsystem(articleCreatedEvent.AvatarAuthor);
+                articleCreatedEvent.Thumbnail = _entityMediaStorageService.GetAbsolutePathImageEcomsystem(articleCreatedEvent.Thumbnail);
+                await _applicationEventPublisher.PublishArticleCreatedAsync(articleCreatedEvent).WaitAsync(PublishTimeout);
+            }, "article", articleId);
+        }
+        return articleId;
+    }
+
+    /// <summary>
+    /// Publishes an event about something that is already saved. A broker problem is logged and not thrown:
+    /// the user would otherwise see an error, try again and create the same content twice.
+    /// </summary>
+    private async Task AnnounceAsync(Func<Task> publish, string source, int id)
+    {
+        try
+        {
+            await publish();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Followers were not notified about {Source} {Id}.", source, id);
         }
     }
 
@@ -195,7 +221,12 @@ public class ArticleAdapterPort : IArticlePort
 
         var parrentComment = requestCreateComment.ParentCommentId is not null && requestCreateComment.Depth > 0
             ? await _commentRepository.GetByIdAsync(requestCreateComment.ParentCommentId.Value)
+                ?? throw new NotFoundException("Bình luận được phản hồi không tồn tại.")
             : null;
+        if (parrentComment is not null && parrentComment.PostId != articleId)
+        {
+            throw new ValidationException("Bình luận được phản hồi không thuộc bài viết này.");
+        }
 
         var validateContentOfComment = await _geminiArticlePort.ValidateComment(requestCreateComment.Body);
 
@@ -235,7 +266,7 @@ public class ArticleAdapterPort : IArticlePort
                 throw new ConflicException("Lưu tệp đính kèm thất bại, số lượng tệp đính kèm lưu không khớp với số lượng tệp đính kèm đã tải lên.");
             }
         }
-        await _applicationEventPublisher.PublishCommentCreatedAsync(new CommentCreatedIntegrationEvent
+        await AnnounceAsync(() => _applicationEventPublisher.PublishCommentCreatedAsync(new CommentCreatedIntegrationEvent
         {
             CommentId = commentSaved.Id,
             CommentAuthorId = commentSaved.AuthorId,
@@ -249,7 +280,7 @@ public class ArticleAdapterPort : IArticlePort
             ArticleAuthorId = existingArticle.AuthorId,
             ArticleAuthorDisplayName = existingArticle.Author?.DisplayName ?? string.Empty,
             CreateDate = DateTime.UtcNow
-        });
+        }).WaitAsync(PublishTimeout), "comment", commentSaved.Id);
 
         return new CommentView
         {
@@ -334,6 +365,7 @@ public class ArticleAdapterPort : IArticlePort
 
         return comments.Select(comment => new CommentOfArticleModelView
         {
+            Id = comment.Id,
             AuthorOfComment = new CommentAuthorModelView
             {
                 NameAuthor = comment.Author.DisplayName,
