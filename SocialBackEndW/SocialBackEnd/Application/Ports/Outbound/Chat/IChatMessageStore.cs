@@ -17,8 +17,11 @@ public interface IChatMessageStore
     /// <summary>Reads one message by its full primary key; null when it does not exist.</summary>
     Task<ChatMessage?> FindAsync(Guid conversationKey, DateTimeOffset sentAtUtc, Guid messageId, CancellationToken cancellationToken = default);
 
-    /// <summary>Persists the edited or deleted state of an existing message.</summary>
+    /// <summary>Persists the edited or deleted state of an existing message. An edit leaves the images alone, because their scan may finish meanwhile.</summary>
     Task UpdateAsync(ChatMessage message, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists only the image keys, so an edit made meanwhile is kept.</summary>
+    Task UpdateAttachmentsAsync(ChatMessage message, CancellationToken cancellationToken = default);
 
     /// <summary>Counts messages from other users after the given time, stopping at <paramref name="limit"/>.</summary>
     Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default);

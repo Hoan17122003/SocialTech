@@ -52,7 +52,7 @@ public sealed class ChatMessageMapper(IChatMessageStore store, IUserRepository u
                 SenderNickName = nickNames.GetValueOrDefault(message.SenderUserId),
                 SenderAvatarUrl = avatarUrls.GetValueOrDefault(message.SenderUserId),
                 Content = message.Content,
-                Attachments = await Task.WhenAll(message.AttachmentKeys.Select(ToAttachmentAsync)),
+                Attachments = isDeleted ? [] : await Task.WhenAll(message.AttachmentKeys.Select(ToAttachmentAsync)),
                 ReplyTo = reply is null || isDeleted
                     ? null
                     : new ChatReplyDto(reply.MessageId.ToString(), reply.SentAtUtc, GetSenderName(reply.SenderUserId, senders, nickNames), reply.BuildPreview()),
@@ -73,6 +73,9 @@ public sealed class ChatMessageMapper(IChatMessageStore store, IUserRepository u
     public static string GetSenderName(int userId, Dictionary<int, User> senders, Dictionary<int, string> nickNames)
         => nickNames.GetValueOrDefault(userId) ?? senders.GetValueOrDefault(userId)?.DisplayName ?? "Người dùng đã xóa";
 
-    public async Task<ChatAttachmentDto> ToAttachmentAsync(string objectKey)
-        => new(objectKey, await files.GetPresignedUrlAsync(objectKey));
+    /// <summary>Gives a link only to images that were scanned and found clean.</summary>
+    private async Task<ChatAttachmentDto> ToAttachmentAsync(string storedKey)
+        => ChatImageKey.IsUnchecked(storedKey) || ChatImageKey.IsBlocked(storedKey)
+            ? new(ChatImageKey.ToObjectKey(storedKey), null, ChatImageKey.IsBlocked(storedKey))
+            : new(storedKey, await files.GetPresignedUrlAsync(storedKey));
 }

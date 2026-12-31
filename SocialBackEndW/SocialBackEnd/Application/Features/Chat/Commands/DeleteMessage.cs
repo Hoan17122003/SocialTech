@@ -15,7 +15,7 @@ public sealed class DeleteMessageHandler(
     {
         var (userId, request) = command;
         var (chat, message) = await delivery.RequireOwnMessageAsync(userId, request.ConversationKey, request.Message, cancellationToken);
-        var attachmentKeys = message.AttachmentKeys;
+        var attachmentKeys = message.AttachmentKeys.Select(ChatImageKey.ToObjectKey).ToList();
         message.SoftDelete(DateTimeOffset.UtcNow);
         var dto = await delivery.StoreChangeAsync(message, chat, cancellationToken);
 

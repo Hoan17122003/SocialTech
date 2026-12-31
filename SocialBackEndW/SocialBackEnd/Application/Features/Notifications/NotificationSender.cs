@@ -36,6 +36,15 @@ public sealed class NotificationSender(INotificationRepository notifications, IN
             realtime.SendToUserAsync(x.RecipientUserId, NotificationEvents.Received, ToDto(x), cancellationToken)));
     }
 
+    /// <summary>Tells one user something that is not about an article or comment. A repeated call tells it again.</summary>
+    public async Task TellAsync(int recipientId, string message, CancellationToken cancellationToken)
+    {
+        var notification = new Notification { RecipientUserId = recipientId, Type = NotificationType.General, Message = Shorten(message) };
+        await notifications.AddAsync(notification, cancellationToken);
+        await notifications.SaveChangesAsync(cancellationToken);
+        await realtime.SendToUserAsync(recipientId, NotificationEvents.Received, ToDto(notification), cancellationToken);
+    }
+
     public static NotificationDto ToDto(Notification notification)
         => new(
             notification.Id,

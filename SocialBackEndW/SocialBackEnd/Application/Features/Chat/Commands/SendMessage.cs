@@ -1,3 +1,6 @@
+using SocialBackEnd.Application.Ports.Outbound.Events;
+using SocialBackEnd.Application.Ports.Outbound.UoW;
+using SocialBackEnd.Common.Events;
 using System.Text.RegularExpressions;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Ports.Outbound;
@@ -17,13 +20,15 @@ public sealed partial class SendMessageHandler(
     IOnceGuard onceGuard,
     IChatRateLimiter rateLimiter,
     ChatMessageDelivery delivery,
-    ChatMessageMapper mapper) : ICommandHandler<SendMessageCommand, ChatMessageDto>
+    ChatMessageMapper mapper,
+    IEventOutbox outbox,
+    IUnitOfWork unitOfWork) : ICommandHandler<SendMessageCommand, ChatMessageDto>
 {
     private static readonly TimeSpan ClaimLifetime = TimeSpan.FromDays(1);
 
     /// <summary>
     /// Stores and delivers a message. The path only waits for the access check, the duplicate guard and
-    /// the Cassandra write; Kafka, the inbox preview and the search index are handled in the background.
+    /// the Cassandra write; Kafka, the inbox preview, the search index and the virus scan are handled in the background.
     /// </summary>
     /// <exception cref="ValidationException">The body, reply target or attachments are invalid.</exception>
     /// <exception cref="TooManyRequestsException">The user sends too fast.</exception>
@@ -74,7 +79,15 @@ public sealed partial class SendMessageHandler(
             sentAtUtc,
             request.ReplyTo?.MessageId,
             request.ReplyTo?.SentAtUtc,
-            request.AttachmentKeys);
+            request.AttachmentKeys.Select(ChatImageKey.MarkUnchecked).ToList());
+
+        if (message.AttachmentKeys.Count > 0)
+        {
+            // Before the message, which lives in another database: a crash in between leaves an event without a message,
+            // which is harmless. The other way round the images would stay hidden forever.
+            outbox.Add(userId, new ChatImagesSentIntegrationEvent(message.ConversationKey, message.SentAtUtc, message.MessageId));
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
 
         return await delivery.StoreAndDeliverAsync(message, chat, cancellationToken);
     }

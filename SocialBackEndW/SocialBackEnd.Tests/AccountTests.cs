@@ -103,7 +103,7 @@ public sealed class AccountTests : IDisposable
         await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<ResetPasswordCommand, Unit>(new(token, "Other-pass1")));
     }
 
-    /// <summary>Blank fields keep their value, and the old picture is deleted only when a new one is stored.</summary>
+    /// <summary>Blank fields keep their value, and the old picture is deleted only when a new one was scanned and is in use.</summary>
     [Fact]
     public async Task Profile_update_changes_given_fields_only()
     {
@@ -113,9 +113,29 @@ public sealed class AccountTests : IDisposable
 
         _context.Media.SaveUserProfileImageAsync(default, default!).ReturnsForAnyArgs("new");
         await _context.SendAsync<UpdateProfileCommand, Unit>(new(1, new RequestUpdateAccount { ProfileImageUrl = new FormFile(Stream.Null, 0, 1, "f", "a.png") }));
-        var user = _context.Query(db => db.Users.Single(x => x.Id == 1));
-        Assert.Equal(("User 1", "mới", "new"), (user.DisplayName, user.Bio, user.ProfileImageUrl));
+        User User() => _context.Query(db => db.Users.Single(x => x.Id == 1));
+        Assert.Equal(("User 1", "mới", "old"), (User().DisplayName, User().Bio, User().ProfileImageUrl));
+
+        await _context.DeliverAsync();
+        // A repeated event must not delete the picture that is now in use.
+        await _context.ConsumeAsync(new ProfileImageUploadedIntegrationEvent(1, "new"));
+        Assert.Equal("new", User().ProfileImageUrl);
         await _context.Media.Received(1).DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.Single() == "old"));
+        await _context.Media.DidNotReceive().DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.Contains("new")));
+    }
+
+    /// <summary>An infected picture never reaches the profile.</summary>
+    [Fact]
+    public async Task Infected_profile_image_is_not_used()
+    {
+        _context.Query(db => { db.Users.Single(x => x.Id == 1).ProfileImageUrl = "old"; return db.SaveChanges(); });
+        _context.Media.SaveUserProfileImageAsync(default, default!).ReturnsForAnyArgs("virus");
+        await _context.SendAsync<UpdateProfileCommand, Unit>(new(1, new RequestUpdateAccount { ProfileImageUrl = new FormFile(Stream.Null, 0, 1, "f", "a.png") }));
+        await _context.DeliverAsync();
+
+        Assert.Equal("old", _context.Query(db => db.Users.Single(x => x.Id == 1).ProfileImageUrl));
+        await _context.Media.Received(1).DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.Single() == "virus"));
+        Assert.Contains("virus", _context.Query(db => db.Notifications.Single(x => x.RecipientUserId == 1).Message));
     }
 
     /// <summary>Visitors see public articles only; the author also sees drafts.</summary>

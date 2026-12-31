@@ -57,13 +57,14 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
         _logger.LogInformation("Published Kafka event {EventType} to topic {Topic} at offset {Offset}", eventType, topic, result.Offset.Value);
     }
 
-    /// <summary>New event types need no entry; slow handlers (AI, mass email) belong in Background so they delay nobody else.</summary>
+    /// <summary>New event types need no entry; slow handlers (AI, virus scan, mass email) belong in Background so they delay nobody else.</summary>
     private string TopicOf(string eventType) => eventType switch
     {
         nameof(WelcomeEmailRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => _options.Topics.Notification,
         nameof(CommentCreatedIntegrationEvent) => _options.Topics.CommentCreate,
         nameof(ChatMessageSentIntegrationEvent) => _options.Topics.ChatMessageSent,
         nameof(ArticleSubmittedIntegrationEvent) or nameof(CommentSubmittedIntegrationEvent) or nameof(NotifyFollowersIntegrationEvent)
+            or nameof(ProfileImageUploadedIntegrationEvent) or nameof(ChatImagesSentIntegrationEvent)
             => _options.Topics.Background,
         _ => _options.Topics.DomainEvents
     };

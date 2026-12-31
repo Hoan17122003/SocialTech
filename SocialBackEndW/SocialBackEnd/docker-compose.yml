@@ -140,6 +140,24 @@ services:
     networks:
       - SocialNetwork
 
+  # Quét virus cho tệp người dùng tải lên. Tự cập nhật mẫu virus; mất khoảng một phút để khởi động.
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: clamav
+    restart: on-failure
+    # Chỉ mở cho máy này: clamd không có mật khẩu, ai gọi được cũng tắt được nó.
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamav-data:/var/lib/clamav
+    networks:
+      - SocialNetwork
+    deploy:
+      resources:
+        limits:
+          # Cần khoảng 1,1 GB; lúc nạp mẫu mới thì gấp đôi.
+          memory: 3g
+
   ChatNodeVNArea:
     image: cassandra:latest
     container_name: cassandra1
@@ -321,6 +339,7 @@ services:
       - redis
       - kafka
       - minio
+      - clamav
       - ChatNodeVNArea
       - es01
 
@@ -338,6 +357,7 @@ services:
 volumes:
   mysql-data:
   cassandra-data:
+  clamav-data:
   backend-wwwroot:
   es01-data:
   es02-data:

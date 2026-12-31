@@ -23,6 +23,7 @@ using Minio;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
 using SocialBackEnd.Application.Ports.Outbound.Notifications;
 using SocialBackEnd.Infrastructure.Notifications.Internal;
+using SocialBackEnd.Infrastructure.ClamAv;
 using SocialBackEnd.Infrastructure.Outbox;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Infrastructure.chat;
@@ -78,6 +79,10 @@ public static class ServiceDependencyInjection
         services.AddSingleton<IGeminiClientRouter, GeminiClientRouter>();
         if (configuration.GetValue("Moderation:Enabled", true)) services.AddScoped<IContentModerator, GeminiContentModerator>();
         else services.AddSingleton<IContentModerator, DisabledContentModerator>();
+
+        services.Configure<ClamAvOptions>(configuration.GetSection(ClamAvOptions.SectionName));
+        if (configuration.GetValue("VirusScan:Enabled", true)) services.AddSingleton<IVirusScanner, ClamAvVirusScanner>();
+        else services.AddSingleton<IVirusScanner, DisabledVirusScanner>();
 
         services.AddScoped<IPasswordHashService, Argon2PasswordHashService>();
         services.AddScoped<IEntityMediaStorageService, MinioEntityMediaStorageService>();

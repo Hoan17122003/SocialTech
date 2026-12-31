@@ -1,19 +1,24 @@
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using SocialBackEnd.Application.Features.Chat.EventHandlers;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Call;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
+using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Application.Ports.Outbound.Search;
+using SocialBackEnd.Application.Ports.Outbound.UoW;
 using SocialBackEnd.Common.DTOs.chat;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.DependencyInjection;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Infrastructure.chat;
+using SocialBackEnd.Infrastructure.Outbox;
 using SocialBackEnd.Infrastructure.Persistence;
 using SocialBackEnd.Infrastructure.Persistence.Repositories;
 
@@ -34,6 +39,9 @@ public sealed class ChatTestContext : IDisposable
     public InMemoryOnceGuard OnceGuard { get; } = new();
     public InMemoryPresence Presence { get; } = new();
     public IMinioFileStoragePort Files { get; } = Substitute.For<IMinioFileStoragePort>();
+    public IEntityMediaStorageService Media { get; } = Substitute.For<IEntityMediaStorageService>();
+    public FakeVirusScanner Scanner { get; } = new();
+    public string? InfectedKey { get; set; }
     public IChatSearchIndex SearchIndex { get; } = Substitute.For<IChatSearchIndex>();
     public List<ChatMessageSentIntegrationEvent> SideEffects { get; } = [];
     public ChatConversationRepository Conversations { get; }
@@ -52,6 +60,8 @@ public sealed class ChatTestContext : IDisposable
         Db.SaveChanges();
 
         Files.GetPresignedUrlAsync(default!).ReturnsForAnyArgs(call => $"signed:{call.ArgAt<string>(0)}");
+        Files.DownloadAsync(default!).ReturnsForAnyArgs(call => new MemoryStream(Encoding.UTF8.GetBytes(call.ArgAt<string>(0) == InfectedKey ? "virus" : "")));
+        Media.FileExistsAsync(default!).ReturnsForAnyArgs(true);
         var queue = Substitute.For<IChatMessageSideEffectQueue>();
         queue.When(x => x.Enqueue(Arg.Any<ChatMessageSentIntegrationEvent>()))
             .Do(call => SideEffects.Add(call.Arg<ChatMessageSentIntegrationEvent>()));
@@ -76,6 +86,10 @@ public sealed class ChatTestContext : IDisposable
             .AddSingleton<IOnceGuard>(OnceGuard)
             .AddSingleton<IChatRateLimiter, InMemoryChatRateLimiter>()
             .AddSingleton<ICallRegistry, InMemoryCallRegistry>()
+            .AddSingleton<IUnitOfWork, UnitOfWork>()
+            .AddSingleton<IEventOutbox, EfEventOutbox>()
+            .AddSingleton<INotificationRepository, NotificationRepository>()
+            .AddSingleton(Media).AddSingleton<IVirusScanner>(Scanner)
             .AddSingleton(Files).AddSingleton(SearchIndex).AddSingleton(queue).AddSingleton(tokens)
             .BuildServiceProvider();
         Chat = new ChatUseCases(_services);
@@ -103,6 +117,10 @@ public sealed class ChatTestContext : IDisposable
 
     public Task<ChatMessageDto> SendAsync(int userId, Guid conversationKey, string content = "hello", string? clientMessageId = null)
         => Chat.SendMessageAsync(userId, new SendMessageRequest { ConversationKey = conversationKey, Content = content, ClientMessageId = clientMessageId });
+
+    /// <summary>Handles the scan event of the last message with images, as the consumer would.</summary>
+    public Task ScanImagesAsync()
+        => _services.GetRequiredService<CheckChatImages>().HandleAsync(Db.OutBoxMessages.OrderBy(x => x.Id).Last().Payload, default);
 
     public static ChatMessageRef RefTo(ChatMessageDto message)
         => new() { MessageId = Guid.Parse(message.MessageId), SentAtUtc = message.SentAtUtc };
@@ -190,7 +208,22 @@ public sealed class InMemoryMessageStore : IChatMessageStore
     public Task<ChatMessage?> FindAsync(Guid conversationKey, DateTimeOffset sentAtUtc, Guid messageId, CancellationToken cancellationToken = default)
         => Task.FromResult(Rows.TryGetValue((conversationKey, sentAtUtc, messageId), out var row) ? Copy(row) : null);
 
-    public Task UpdateAsync(ChatMessage message, CancellationToken cancellationToken = default) => AppendAsync(message, cancellationToken);
+    /// <summary>Like the real one, writes the images only for a deletion.</summary>
+    public Task UpdateAsync(ChatMessage message, CancellationToken cancellationToken = default)
+    {
+        var changed = Copy(message);
+        if (message.State != ChatMessageState.Deleted) changed.SetAttachments(Row(message).AttachmentKeys);
+        return AppendAsync(changed, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task UpdateAttachmentsAsync(ChatMessage message, CancellationToken cancellationToken = default)
+    {
+        Row(message).SetAttachments(message.AttachmentKeys);
+        return Task.CompletedTask;
+    }
+
+    private ChatMessage Row(ChatMessage message) => Rows[(message.ConversationKey, message.SentAtUtc, message.MessageId)];
 
     public Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default)
         => Task.FromResult(Rows.Values.Count(x => x.ConversationKey == conversationKey && x.SentAtUtc > afterUtc && x.SenderUserId != readerUserId));

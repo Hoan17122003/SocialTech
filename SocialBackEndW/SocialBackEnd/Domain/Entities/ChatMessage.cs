@@ -115,6 +115,9 @@ public sealed class ChatMessage
         State = ChatMessageState.Edited;
     }
 
+    /// <summary>Replaces the image keys, for example after they were scanned.</summary>
+    public void SetAttachments(IReadOnlyList<string> attachmentKeys) => AttachmentKeys = attachmentKeys;
+
     /// <summary>Clears the body but keeps the row so replies still have a target.</summary>
     public void SoftDelete(DateTimeOffset deletedAtUtc)
     {

@@ -38,6 +38,7 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
             OrUnset(message.ClientMessageId),
             OrUnset(message.ReplyToMessageId),
             OrUnset(message.ReplyToSentAtUtc),
+            // The driver rejects Unset for a list column; an empty list is stored as null.
             message.AttachmentKeys,
             OrUnset(message.EditedAtUtc),
             OrUnset(message.DeletedAtUtc),
@@ -78,22 +79,33 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
     {
         ArgumentNullException.ThrowIfNull(message);
 
+        // Only a deletion touches the images: an edit must not undo a virus scan that finished meanwhile.
+        var isDeleted = message.State == ChatMessageState.Deleted;
+        object[] images = isDeleted ? [message.AttachmentKeys] : [];
         await ExecuteAsync(
-            """
+            $"""
             UPDATE chat_messages_by_conversation
-            SET content = ?, attachment_keys = ?, edited_at_utc = ?, deleted_at_utc = ?, state = ?
+            SET {(isDeleted ? "attachment_keys = ?, " : "")}content = ?, edited_at_utc = ?, deleted_at_utc = ?, state = ?
             WHERE conversation_key = ? AND sent_at_utc = ? AND message_id = ?
             """,
             cancellationToken,
-            message.Content,
-            message.AttachmentKeys,
-            OrUnset(message.EditedAtUtc),
-            OrUnset(message.DeletedAtUtc),
-            message.State.ToString(),
-            message.ConversationKey,
-            message.SentAtUtc,
-            message.MessageId);
+            [
+                .. images,
+                message.Content,
+                OrUnset(message.EditedAtUtc),
+                OrUnset(message.DeletedAtUtc),
+                message.State.ToString(),
+                message.ConversationKey,
+                message.SentAtUtc,
+                message.MessageId
+            ]);
     }
+
+    /// <inheritdoc />
+    public Task UpdateAttachmentsAsync(ChatMessage message, CancellationToken cancellationToken = default)
+        => ExecuteAsync(
+            "UPDATE chat_messages_by_conversation SET attachment_keys = ? WHERE conversation_key = ? AND sent_at_utc = ? AND message_id = ?",
+            cancellationToken, message.AttachmentKeys, message.ConversationKey, message.SentAtUtc, message.MessageId);
 
     /// <inheritdoc />
     public async Task<int> CountUnreadAsync(Guid conversationKey, int readerUserId, DateTimeOffset afterUtc, int limit, CancellationToken cancellationToken = default)

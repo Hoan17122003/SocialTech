@@ -24,7 +24,8 @@ public sealed record ChatMessageDto
     public bool IsDeleted { get; init; }
 }
 
-public sealed record ChatAttachmentDto(string Key, string Url);
+/// <param name="Url">Null while the image is being scanned, and when it is blocked.</param>
+public sealed record ChatAttachmentDto(string Key, string? Url, bool IsBlocked = false);
 
 public sealed record ChatReplyDto(string MessageId, DateTimeOffset SentAtUtc, string SenderName, string Preview);
 

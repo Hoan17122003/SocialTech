@@ -207,7 +207,8 @@ public sealed class ChatTests : IDisposable
         await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync(1, key, new string('x', 4001)));
         await Assert.ThrowsAsync<ValidationException>(() => SendImage($"chat/2/{file}"));
         await Assert.ThrowsAsync<ValidationException>(() => SendImage($"chat/1/../2/{file}"));
-        Assert.Equal($"signed:chat/1/{file}", (await SendImage($"chat/1/{file}")).Attachments.Single().Url);
+        await Assert.ThrowsAsync<ValidationException>(() => SendImage($"unchecked:chat/1/{file}"));
+        Assert.Null((await SendImage($"chat/1/{file}")).Attachments.Single().Url);
         Assert.Equal("[Hình ảnh]", _context.SideEffects.Last().Preview);
     }
 
@@ -222,6 +223,46 @@ public sealed class ChatTests : IDisposable
         await _context.Files.DidNotReceiveWithAnyArgs().UploadAsync(default!, default!, default!);
         var stored = await _context.Chat.UploadImagesAsync(1, [File(png)]);
         Assert.Matches("^chat/1/[0-9a-f]{32}\\.png$", stored.Single().Key);
+        Assert.Null(stored.Single().Url);
+    }
+
+    /// <summary>The message arrives at once, its images only after their scan; an infected one is deleted and marked as blocked.</summary>
+    [Fact]
+    public async Task Images_appear_after_their_scan()
+    {
+        var key = await _context.OpenDirectAsync();
+        string clean = $"chat/1/{new string('a', 32)}.png", infected = $"chat/1/{new string('b', 32)}.png";
+        _context.InfectedKey = infected;
+        var sent = await _context.Chat.SendMessageAsync(1, new SendMessageRequest { ConversationKey = key, Content = "ảnh", AttachmentKeys = [clean, infected] });
+        Assert.Equal([new(clean, null), new(infected, null)], sent.Attachments);
+
+        // The text is edited during the scan; neither change may undo the other.
+        _context.Scanner.DuringNextScan = () => _context.Chat.EditMessageAsync(1, new EditMessageRequest { ConversationKey = key, Message = ChatTestContext.RefTo(sent), NewContent = "đã sửa" });
+        await _context.ScanImagesAsync();
+        await _context.ScanImagesAsync();
+
+        ChatAttachmentDto[] expected = [new(clean, $"signed:{clean}"), new(infected, null, true)];
+        var stored = (await _context.Chat.GetMessagesAsync(2, key, 10)).Single();
+        Assert.Equal(("đã sửa", 2), (stored.Content, stored.Attachments.Count));
+        Assert.Equal(expected, stored.Attachments);
+        var pushed = _context.Realtime.Sent.Last(x => x.Event == ChatEvents.MessageUpdated);
+        Assert.Equal([1, 2], pushed.UserIds);
+        Assert.Equal(expected, ((ChatMessageDto)pushed.Payload).Attachments);
+        await _context.Media.Received(1).DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.Single() == infected));
+    }
+
+    /// <summary>A message deleted during the scan stays empty, and its file is deleted under its real key.</summary>
+    [Fact]
+    public async Task Message_deleted_during_the_scan_stays_deleted()
+    {
+        var key = await _context.OpenDirectAsync();
+        var image = $"chat/1/{new string('a', 32)}.png";
+        var sent = await _context.Chat.SendMessageAsync(1, new SendMessageRequest { ConversationKey = key, AttachmentKeys = [image] });
+        _context.Scanner.DuringNextScan = () => _context.Chat.DeleteMessageAsync(1, new DeleteMessageRequest { ConversationKey = key, Message = ChatTestContext.RefTo(sent) });
+        await _context.ScanImagesAsync();
+
+        Assert.Empty((await _context.Chat.GetMessagesAsync(2, key, 10)).Single().Attachments);
+        await _context.Files.Received(1).DeleteAsync(image, Arg.Any<CancellationToken>());
     }
 
     /// <summary>Unread counts other people's messages only and returns to zero after reading.</summary>

@@ -9,7 +9,7 @@ namespace SocialBackEnd.Application.Features.Chat.Commands;
 public sealed record UploadChatImagesCommand(int UserId, IReadOnlyList<IFormFile> Files);
 
 public sealed class UploadChatImagesHandler(
-    IMinioFileStoragePort files, IChatRateLimiter rateLimiter, ChatMessageMapper mapper) : ICommandHandler<UploadChatImagesCommand, IReadOnlyList<ChatAttachmentDto>>
+    IMinioFileStoragePort files, IChatRateLimiter rateLimiter) : ICommandHandler<UploadChatImagesCommand, IReadOnlyList<ChatAttachmentDto>>
 {
     private const long MaxImageBytes = 10 * 1024 * 1024;
 
@@ -38,7 +38,8 @@ public sealed class UploadChatImagesHandler(
             var objectKey = $"chat/{userId}/{Guid.NewGuid():N}.{types[index].Extension}";
             await using var stream = file.OpenReadStream();
             await files.UploadAsync(stream, objectKey, types[index].ContentType, cancellationToken);
-            return await mapper.ToAttachmentAsync(objectKey);
+            // No link yet: the image is scanned once it is part of a message.
+            return new ChatAttachmentDto(objectKey, null);
         });
         return await Task.WhenAll(uploads);
     }

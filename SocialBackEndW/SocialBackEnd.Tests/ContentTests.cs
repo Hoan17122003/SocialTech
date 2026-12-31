@@ -151,6 +151,45 @@ public sealed class ContentTests : IDisposable
         Assert.Equal(CommentStatus.RemovedByModerator, Status());
     }
 
+    /// <summary>One infected file rejects the whole article without asking the AI; only that file is deleted and the author learns why.</summary>
+    [Fact]
+    public async Task Infected_article_is_rejected()
+    {
+        var id = await CreateAsync(PostStatus.Published, "a.mp4", "virus.mp4");
+        await _context.DeliverAsync();
+
+        Assert.Equal((PostStatus.RemovedByModerator, "a.mp4"), (Article(id).Status, Article(id).Attachments.Single().FileName));
+        await _context.Moderator.DidNotReceiveWithAnyArgs().ReviewAsync(default!);
+        await _context.Media.Received(1).DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.Single() == "key/virus.mp4"));
+        Assert.Contains("virus", _context.Query(db => db.Notifications.Single(x => x.RecipientUserId == 1).Message));
+    }
+
+    /// <summary>The same for a comment.</summary>
+    [Fact]
+    public async Task Infected_comment_is_rejected()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        var comment = await CommentAsync(id, files: "virus.mp4");
+        await _context.DeliverAsync();
+
+        Assert.Equal(CommentStatus.RemovedByModerator, _context.Query(db => db.Comments.Single(x => x.Id == comment.Id).Status));
+        Assert.Equal(0, _context.Query(db => db.Attachments.Count()));
+        Assert.Contains("virus", _context.Query(db => db.Notifications.Single(x => x.RecipientUserId == 2 && x.CommentId == comment.Id).Message));
+        Assert.Equal(0, _context.Query(db => db.Notifications.Count(x => x.RecipientUserId == 1)));
+    }
+
+    /// <summary>Without a scan result nothing is published.</summary>
+    [Fact]
+    public async Task Failing_scan_does_not_publish()
+    {
+        _context.Scanner.IsDown = true;
+        var id = await CreateAsync(PostStatus.Published, "a.mp4");
+        await _context.DeliverAsync();
+        Assert.Equal(PostStatus.PendingReview, Article(id).Status);
+        await _context.Publisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
+    }
+
     /// <summary>With the AI down the content stays hidden, is retried and finally parked, never published unchecked.</summary>
     [Fact]
     public async Task Failing_check_does_not_publish()

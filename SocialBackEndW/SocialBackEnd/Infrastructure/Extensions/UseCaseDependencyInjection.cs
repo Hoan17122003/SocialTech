@@ -1,3 +1,4 @@
+using SocialBackEnd.Application.Features.Media;
 using System.Reflection;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles;
@@ -12,6 +13,7 @@ public static class UseCaseDependencyInjection
     /// <summary>Registers what several use cases share. Only the Application layer is listed here, so tests can use it as it is.</summary>
     public static IServiceCollection AddApplicationServices(this IServiceCollection services) => services
         .AddScoped<ArticleMapper>()
+        .AddScoped<FileScanner>()
         .AddScoped<NotificationSender>()
         .AddScoped<ChatAccessPolicy>()
         .AddScoped<ChatGroupRules>()

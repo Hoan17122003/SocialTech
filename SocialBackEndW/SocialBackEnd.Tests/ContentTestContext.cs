@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using Microsoft.AspNetCore.Http;
@@ -51,6 +52,7 @@ public sealed class ContentTestContext : IDisposable
 
     public IApplicationEventPublisher Publisher { get; } = Substitute.For<IApplicationEventPublisher>();
     public IEntityMediaStorageService Media { get; } = Substitute.For<IEntityMediaStorageService>();
+    public FakeVirusScanner Scanner { get; } = new();
     public IContentModerator Moderator { get; } = Substitute.For<IContentModerator>();
     public IEmailNotificationService Emails { get; } = Substitute.For<IEmailNotificationService>();
     public InMemoryCache Cache { get; } = new();
@@ -63,6 +65,7 @@ public sealed class ContentTestContext : IDisposable
     public ContentTestContext()
     {
         _connection.Open();
+        var files = FakeVirusScanner.CreateFiles();
         Moderator.ReviewAsync(default!).ReturnsForAnyArgs(new ModerationVerdict(true, "ok"));
         Media.GetUrlAsync(default).ReturnsForAnyArgs(call => $"url:{call.ArgAt<string?>(0)}");
         Media.FileExistsAsync(default!).ReturnsForAnyArgs(true);
@@ -106,7 +109,8 @@ public sealed class ContentTestContext : IDisposable
             .AddSingleton(Options.Create(Jwt))
             .AddSingleton(Substitute.For<ILoginAttemptLimiter>())
             .AddSingleton(Substitute.For<INotificationRealtime>())
-            .AddSingleton(Substitute.For<IMinioFileStoragePort>())
+            .AddSingleton(files)
+            .AddSingleton<IVirusScanner>(Scanner)
             .AddSingleton<IOnceGuard, InMemoryOnceGuard>()
             .AddSingleton<ICacheInternal>(Cache)
             .AddSingleton(Publisher).AddSingleton(Media).AddSingleton(Moderator).AddSingleton(Emails)
@@ -117,7 +121,9 @@ public sealed class ContentTestContext : IDisposable
 
         Query(db =>
         {
-            db.Database.EnsureCreated();
+            // The migrations on MySQL, because that is the schema users have; they are too MySQL-specific for SQLite.
+            if (MySqlServer is null) db.Database.EnsureCreated();
+            else db.Database.Migrate();
             for (var id = 1; id <= 4; id++)
                 db.Users.Add(new User { Id = id, Username = $"user{id}", DisplayName = $"User {id}", Email = $"{id}@test.local", PublicId = ChatTestContext.PublicId(id) });
             for (var id = 2; id <= 4; id++) db.UserFollows.Add(new UserFollow { FollowerId = id, FollowingId = 1 });
@@ -178,6 +184,33 @@ internal sealed class BeforeSaveInterceptor(ContentTestContext context) : SaveCh
         context.BeforeNextSave = null;
         if (action is not null) await action();
         return result;
+    }
+}
+
+/// <summary>Finds a "virus" in files whose key contains the word.</summary>
+public sealed class FakeVirusScanner : IVirusScanner
+{
+    public bool IsDown { get; set; }
+
+    /// <summary>Runs once in the middle of a scan.</summary>
+    public Func<Task>? DuringNextScan { get; set; }
+
+    /// <summary>Storage whose files contain their own key.</summary>
+    public static IMinioFileStoragePort CreateFiles()
+    {
+        var files = Substitute.For<IMinioFileStoragePort>();
+        files.DownloadAsync(default!).ReturnsForAnyArgs(call => new MemoryStream(Encoding.UTF8.GetBytes(call.ArgAt<string>(0))));
+        return files;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> FindVirusAsync(Stream content, CancellationToken cancellationToken = default)
+    {
+        if (IsDown) throw new TimeoutException();
+        var action = DuringNextScan;
+        DuringNextScan = null;
+        if (action is not null) await action();
+        return (await new StreamReader(content).ReadToEndAsync(cancellationToken)).Contains("virus") ? "Test" : null;
     }
 }
 
