@@ -20,7 +20,7 @@ public sealed class ChatGroupRules(ChatAccessPolicy access, IUserRepository user
     /// <exception cref="ValidationException">The conversation is not a group.</exception>
     public async Task<ChatConversation> RequireGroupAsync(int userId, Guid conversationKey, CancellationToken cancellationToken)
     {
-        var conversation = (await access.RequireAsync(userId, conversationKey, cancellationToken)).Conversation;
+        var conversation = (await access.RequireWithMembersAsync(userId, conversationKey, cancellationToken)).Conversation;
         return conversation.Kind == ChatConversationKind.Group
             ? conversation
             : throw new ValidationException("Thao tác này chỉ dành cho nhóm chat.");

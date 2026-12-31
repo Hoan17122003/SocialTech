@@ -25,11 +25,18 @@ public sealed class ChatAccessPolicy
         _follows = follows ?? throw new ArgumentNullException(nameof(follows));
     }
 
-    /// <summary>Loads the conversation when the user is a current member.</summary>
+    /// <summary>Loads the conversation when the user is a current member. Its participants contain only that user.</summary>
     /// <exception cref="NotFoundException">The conversation is missing or the user may not know it exists.</exception>
     public async Task<ChatAccess> RequireAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
+        => await RequireMemberAsync(await _conversations.GetForMemberAsync(conversationKey, userId, cancellationToken), userId, cancellationToken);
+
+    /// <summary>The same with all participants, for use cases that list or change them.</summary>
+    /// <inheritdoc cref="RequireAsync"/>
+    public async Task<ChatAccess> RequireWithMembersAsync(int userId, Guid conversationKey, CancellationToken cancellationToken = default)
+        => await RequireMemberAsync(await _conversations.GetByConversationKeyAsync(conversationKey, cancellationToken), userId, cancellationToken);
+
+    private async Task<ChatAccess> RequireMemberAsync(ChatConversation? conversation, int userId, CancellationToken cancellationToken)
     {
-        var conversation = await _conversations.GetByConversationKeyAsync(conversationKey, cancellationToken);
         if (conversation is { Kind: ChatConversationKind.Community, CommunityId: { } communityId })
         {
             var membership = await _memberships.GetByCommunityAndUserAsync(communityId, userId, cancellationToken);
@@ -81,5 +88,5 @@ public sealed class ChatAccessPolicy
     public async Task<IReadOnlyCollection<int>> GetMemberIdsAsync(ChatConversation conversation, CancellationToken cancellationToken = default)
         => conversation.Kind == ChatConversationKind.Community
             ? await _memberships.GetActiveMemberIdsAsync(conversation.CommunityId!.Value, cancellationToken)
-            : conversation.Participants.Where(x => x.LeftAtUtc == null).Select(x => x.UserId).ToArray();
+            : await _conversations.GetMemberIdsAsync(conversation.Id, cancellationToken);
 }

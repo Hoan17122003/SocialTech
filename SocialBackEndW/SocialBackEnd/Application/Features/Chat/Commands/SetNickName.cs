@@ -24,7 +24,7 @@ public sealed class SetNickNameHandler(
             throw new ValidationException($"Biệt danh tối đa {MaxNickNameLength} ký tự.");
         await rateLimiter.RequireWriteAsync(userId);
 
-        var conversation = (await access.RequireAsync(userId, request.ConversationKey, cancellationToken)).Conversation;
+        var conversation = (await access.RequireWithMembersAsync(userId, request.ConversationKey, cancellationToken)).Conversation;
         var targetUserId = request.UserIdTarget
             ?? conversation.Participants.FirstOrDefault(x => x.UserId != userId)?.UserId;
         var target = conversation.Participants.FirstOrDefault(x => x.UserId == targetUserId && x.LeftAtUtc == null)

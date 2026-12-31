@@ -311,6 +311,20 @@ public sealed class ChatTests : IDisposable
         Assert.True(await MarkerAsync() <= DateTimeOffset.UtcNow);
     }
 
+    /// <summary>Sending and typing must not load every member, but still reach them all and show nicknames.</summary>
+    [Fact]
+    public async Task Sending_loads_only_the_sender()
+    {
+        var key = await _context.CreateGroupAsync();
+        await _context.Chat.SetNickNameAsync(1, new RequestSetNickName(key, "Bé Hai", 2));
+        _context.Db.ChangeTracker.Clear();
+
+        Assert.Equal(2, Assert.Single((await _context.Conversations.GetForMemberAsync(key, 2))!.Participants).UserId);
+        Assert.Equal("Bé Hai", (await _context.SendAsync(2, key)).SenderNickName);
+        Assert.Equal([1, 2, 3], _context.Realtime.RecipientsOf(ChatEvents.MessageCreated));
+        Assert.Empty(_context.Db.ChangeTracker.Entries<ChatConversationParticipant>());
+    }
+
     /// <summary>Reading a community chat clears the badge on the reader's other devices and tells nobody else.</summary>
     [Fact]
     public async Task Community_read_reaches_own_devices_only()

@@ -6,10 +6,20 @@ namespace SocialBackEnd.Application.Ports.Outbound.Repositories;
 
 public interface IChatConversationRepository : IRepository<ChatConversation>
 {
+    /// <summary>Loads a conversation with all members, ready to be changed. A group has up to 250; most use cases need only <see cref="GetForMemberAsync"/>.</summary>
     Task<ChatConversation?> GetByConversationKeyAsync(
         Guid ConversationKey,
         CancellationToken cancellationToken = default);
         
+    /// <summary>Loads a conversation for reading. Its participants contain only the given user, also after they left.</summary>
+    Task<ChatConversation?> GetForMemberAsync(Guid conversationKey, int userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the current members of a direct or group conversation.</summary>
+    Task<List<int>> GetMemberIdsAsync(int conversationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the nicknames of the given users; users without one are missing.</summary>
+    Task<Dictionary<int, string>> GetNickNamesAsync(int conversationId, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Lấy hoặc tạo cuộc trò chuyện trực tiếp giữa hai người dùng. Nếu cuộc trò chuyện đã tồn tại, trả về nó và cờ Created = false. Nếu không tồn tại, tạo cuộc trò chuyện mới và trả về nó với cờ Created = true.
     /// </summary>

@@ -1,6 +1,7 @@
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
+using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Common.DTOs.chat;
 using SocialBackEnd.Common.Events;
@@ -12,6 +13,7 @@ public sealed record SearchMessagesQuery(int UserId, Guid ConversationKey, strin
 
 public sealed class SearchMessagesHandler(
     ChatAccessPolicy access,
+    IChatConversationRepository conversations,
     IChatMessageStore messages,
     IChatSearchIndex searchIndex,
     IOnceGuard onceGuard,
@@ -35,7 +37,7 @@ public sealed class SearchMessagesHandler(
         var page = await searchIndex.SearchAsync(conversationKey, text, Math.Clamp(take, 1, 100), cancellationToken);
 
         var senders = await mapper.GetSendersAsync(page.Hits.Select(x => x.SenderUserId), cancellationToken);
-        var nickNames = ChatMessageMapper.GetNickNames(chat.Conversation);
+        var nickNames = await conversations.GetNickNamesAsync(chat.Conversation.Id, senders.Keys, cancellationToken);
         return new ChatSearchResultDto(
             page.TotalMessages,
             page.Hits.Sum(hit => hit.Snippet.Count(character => character == '\uE000')),

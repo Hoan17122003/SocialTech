@@ -8,7 +8,8 @@ using SocialBackEnd.Domain.Enums;
 namespace SocialBackEnd.Application.Features.Chat;
 
 /// <summary>Turns stored messages into what clients display.</summary>
-public sealed class ChatMessageMapper(IChatMessageStore store, IUserRepository users, IMinioFileStoragePort files)
+public sealed class ChatMessageMapper(
+    IChatMessageStore store, IUserRepository users, IChatConversationRepository conversations, IMinioFileStoragePort files)
 {
     public async Task<ChatMessageDto> ToDtoAsync(ChatMessage message, ChatAccess access, CancellationToken cancellationToken)
         => (await ToDtosAsync([message], access.Conversation, cancellationToken))[0];
@@ -31,7 +32,7 @@ public sealed class ChatMessageMapper(IChatMessageStore store, IUserRepository u
         var reactions = (await reactionsTask).ToLookup(x => x.MessageId);
 
         var senders = await GetSendersAsync(quoted.Values.Select(x => x.SenderUserId), cancellationToken);
-        var nickNames = GetNickNames(conversation);
+        var nickNames = await conversations.GetNickNamesAsync(conversation.Id, senders.Keys, cancellationToken);
         var avatarUrls = new Dictionary<int, string?>();
         foreach (var sender in senders.Values) avatarUrls[sender.Id] = await files.GetUrlOrNullAsync(sender.ProfileImageUrl);
 
@@ -66,9 +67,6 @@ public sealed class ChatMessageMapper(IChatMessageStore store, IUserRepository u
 
     public async Task<Dictionary<int, User>> GetSendersAsync(IEnumerable<int> userIds, CancellationToken cancellationToken)
         => (await users.GetByIdsAsync(userIds, cancellationToken)).ToDictionary(x => x.Id);
-
-    public static Dictionary<int, string> GetNickNames(ChatConversation conversation)
-        => conversation.Participants.Where(x => !string.IsNullOrWhiteSpace(x.NickName)).ToDictionary(x => x.UserId, x => x.NickName!);
 
     public static string GetSenderName(int userId, Dictionary<int, User> senders, Dictionary<int, string> nickNames)
         => nickNames.GetValueOrDefault(userId) ?? senders.GetValueOrDefault(userId)?.DisplayName ?? "Người dùng đã xóa";

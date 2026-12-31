@@ -40,7 +40,7 @@ public sealed class CheckChatImages(
             message.SetAttachments(message.AttachmentKeys.Select(ChatImageKey.ToObjectKey)
                 .Select(key => blocked.Contains(key) ? ChatImageKey.MarkBlocked(key) : key).ToList());
             await messages.UpdateAttachmentsAsync(message, cancellationToken);
-            var conversation = await conversations.GetByConversationKeyAsync(sent.ConversationKey, cancellationToken)
+            var conversation = await conversations.GetForMemberAsync(sent.ConversationKey, message.SenderUserId, cancellationToken)
                 ?? throw new NotFoundException("Không tìm thấy cuộc trò chuyện.");
             var dto = (await mapper.ToDtosAsync([message], conversation, cancellationToken))[0];
             await notifier.BroadcastAsync(conversation, ChatEvents.MessageUpdated, dto, cancellationToken);

@@ -16,7 +16,7 @@ public sealed class GetMembersHandler(
     public async Task<IReadOnlyList<ChatMemberDto>> HandleAsync(GetMembersQuery query, CancellationToken cancellationToken = default)
     {
         var (userId, conversationKey) = query;
-        var chat = await access.RequireAsync(userId, conversationKey, cancellationToken);
+        var chat = await access.RequireWithMembersAsync(userId, conversationKey, cancellationToken);
         var members = chat.Conversation.Participants.Where(x => x.LeftAtUtc == null).ToList();
         var hidden = await blocks.GetBlockedEitherWayAsync(userId, members.Select(x => x.UserId).ToList(), cancellationToken);
         var presence = await presenceReader.GetAsync(members.Select(x => x.UserId).Except(hidden));

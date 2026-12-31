@@ -26,6 +26,28 @@ public sealed class ChatConversationRepository
                 cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<ChatConversation?> GetForMemberAsync(Guid conversationKey, int userId, CancellationToken cancellationToken = default)
+        => DbContext.ChatConversations
+            .AsNoTracking()
+            .Include(x => x.Participants.Where(p => p.UserId == userId))
+            .ThenInclude(x => x.User)
+            .FirstOrDefaultAsync(x => x.ConversationKey == conversationKey, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<List<int>> GetMemberIdsAsync(int conversationId, CancellationToken cancellationToken = default)
+        => DbContext.ChatConversationParticipants
+            .Where(x => x.ConversationId == conversationId && x.LeftAtUtc == null)
+            .Select(x => x.UserId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Dictionary<int, string>> GetNickNamesAsync(int conversationId, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken = default)
+        => DbContext.ChatConversationParticipants
+            .Where(x => x.ConversationId == conversationId && userIds.Contains(x.UserId) && x.NickName != null && x.NickName != "")
+            .Select(x => new { x.UserId, x.NickName })
+            .ToDictionaryAsync(x => x.UserId, x => x.NickName!, cancellationToken);
+
     public async Task<(ChatConversation Conversation, bool Created)> GetOrCreateDirectConversationAsync(
         int firstUserId,
         int secondUserId,
@@ -110,8 +132,7 @@ public sealed class ChatConversationRepository
         Guid? conversationKey = null,
         CancellationToken cancellationToken = default)
     {
-        var page = paganation.Page <= 0 ? 1 : paganation.Page;
-        var limit = paganation.Limit <= 0 ? 10 : Math.Min(paganation.Limit, 100);
+        var (skip, take) = paganation.ToRange();
 
         var selfByConversation = await DbContext.ChatConversationParticipants
             .AsNoTracking()
@@ -132,8 +153,8 @@ public sealed class ChatConversationRepository
             .Where(x => conversationKey == null || x.ConversationKey == conversationKey)
             .OrderByDescending(x => x.LastMessageAtUtc ?? x.CreatedAtUtc)
             .ThenByDescending(x => x.Id)
-            .Skip((page - 1) * limit)
-            .Take(limit)
+            .Skip(skip)
+            .Take(take)
             .ToListAsync(cancellationToken);
 
         var directIds = rows.Where(x => x.Kind == ChatConversationKind.Direct).Select(x => x.Id).ToList();
