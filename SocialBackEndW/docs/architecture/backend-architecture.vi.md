@@ -164,7 +164,10 @@ sequenceDiagram
     C-->>B: access token trong body, refresh token trong cookie HttpOnly
 ```
 
-- Mỗi lần đăng nhập là một phiên. Đăng xuất chỉ kết thúc phiên đó; đặt lại mật khẩu kết thúc tất cả.
+- Mỗi lần đăng nhập là một phiên. Đăng xuất chỉ kết thúc phiên đó; đặt lại mật khẩu kết thúc tất cả; đổi mật khẩu giữ lại thiết bị đang dùng.
+- Đổi mật khẩu cần mật khẩu hiện tại. Nhập sai được đếm chung với đăng nhập sai.
+- Access token đã phát vẫn dùng được tới khi hết hạn (tối đa 120 phút), kể cả khi phiên của nó đã bị đóng.
+- Frontend chỉ gửi một yêu cầu làm mới token, dù nhiều request cùng hết hạn. Lý do: [bài 17](../discussion/refactor-design-patterns.vi.md#bài-17).
 - Database chỉ giữ SHA-256 của refresh token.
 - Hai loại token có `audience` khác nhau, nên không dùng thay nhau được.
 
@@ -172,6 +175,7 @@ sequenceDiagram
 
 Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 
+- Theo dõi bằng `PublicId`: `POST /api/User/follow/{publicId}` và `unfollow/{publicId}`. Id số không bao giờ ra khỏi backend. Hai người theo dõi nhau thì chat 1-1 được.
 - Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
 - Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
 - Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả.
@@ -215,6 +219,7 @@ flowchart LR
 
 - Trang sau gọi với `before=<id bài cuối>`; `page=2` trả lỗi 400.
 - Cache chỉ chứa phần chung. Quyền sửa và bài đang chờ duyệt được tính riêng cho người xem.
+- Cảm xúc: `PUT /api/Article/reaction/{id}` với `{"reaction":"Like"}`, hoặc `null` để bỏ. Mỗi người một cảm xúc trên mỗi bài, do unique index giữ. Tổng số trên bảng tin có thể trễ tới 30 giây vì nằm trong cache; cảm xúc của chính người xem thì luôn mới.
 - `Moderation:Enabled=false` tắt kiểm duyệt, dùng cho máy không có khóa Gemini.
 - Video được quét virus, nhưng chưa được kiểm tra nội dung.
 - Có tệp nhiễm thì cả bài bị từ chối, tệp bị xóa, và Gemini không được gọi.
@@ -224,6 +229,9 @@ flowchart LR
 Code: [Features/Comments](../../SocialBackEnd/Application/Features/Comments/)
 
 Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết định, `AnnounceComment` báo cho tác giả bài, người được trả lời và những ai đang mở bài. Mọi tệp đính kèm được quét virus; AI chỉ kiểm tra chữ, chưa kiểm tra nội dung ảnh. Sửa bình luận sẽ kiểm duyệt lại, nhưng không thông báo lần nữa.
+
+- Danh sách trả về cả bình luận lẫn trả lời, mới nhất trước; `replyToName` cho biết đang trả lời ai. Nhờ vậy số đếm khớp với danh sách.
+- Bài bị khóa thì không ai bình luận được, trả lỗi 403.
 
 ### 5.5 Thông báo
 

@@ -30,6 +30,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [14](#bài-14) | Token bucket | Giới hạn tốc độ sai đối tượng |
 | [15](#bài-15) | Fitness function | Kiến trúc hỏng dần theo thời gian |
 | [16](#bài-16) | Quarantine, fail closed | Tệp tải lên có thể chứa virus |
+| [17](#bài-17) | Single-flight, ràng buộc ở database | Hai việc cùng lúc phá hỏng nhau |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -915,6 +916,64 @@ Bài học: bản thay thế (SQLite, bộ nhớ) chỉ kiểm tra được **lo
 - Quét virus chỉ tìm mẫu **đã biết**. Nó không thay cho kiểm tra loại tệp hay giới hạn dung lượng.
 
 **Keyword:** quarantine, fail closed, ClamAV INSTREAM, EICAR test file, dual write problem, test double
+
+---
+
+<a id="bài-17"></a>
+## Bài 17. Hai việc cùng lúc: single-flight và ràng buộc ở database
+
+**Vấn đề.** Ba lỗi trông không liên quan, nhưng cùng một gốc: code chỉ đúng khi mọi việc xảy ra **lần lượt**.
+
+| Người dùng thấy | Việc xảy ra cùng lúc |
+|---|---|
+| Tự bị đăng xuất | Hai request cùng gặp token hết hạn |
+| Bình luận của mình biến thành của người khác | Bình luận của hai người cùng được duyệt |
+| Một người có hai cảm xúc trên một bài (nếu làm sơ sài) | Bấm đúp |
+
+**Bước 1: single-flight cho token.** Trước đây request thứ hai cũng xin làm mới, nhưng gửi token **vừa được thay**. Backend trả "chưa hết hạn", và frontend hiểu là phiên đã chết nên xóa token.
+
+Sau ([http-client.ts](../../../SocialFrontend/social-tech-fe/src/shared/api/http-client.ts)):
+
+```ts
+const current = tokenStorage.get();
+if (current && current !== refusedToken) return current;
+if (!refusedToken) return null;
+
+pendingRefresh ??= requestAccessToken(refusedToken).finally(() => {
+    pendingRefresh = null;
+});
+return pendingRefresh;
+```
+
+Hai câu hỏi trước khi làm mới: *"có ai thay token rồi không?"* thì dùng luôn token đó; *"có ai đang xin không?"* thì chờ chung kết quả. Backend cũng bỏ luật "phải hết hạn mới được đổi": luật đó không chặn được kẻ xấu, vì họ vẫn cần refresh token, mà chỉ phạt người mở hai tab.
+
+Chỉ lỗi **401** mới xóa token. Trước đây server sập (503) cũng làm mọi người bị đăng xuất.
+
+**Bước 2: nhận diện bằng id, không bằng thứ tự.** Bình luận tạm được thay bằng "sự kiện kế tiếp", mà sự kiện đó có thể là của người khác. Giờ bình luận tạm nhận id từ kết quả của **chính request đã tạo ra nó** ([use-article-comments.ts](../../../SocialFrontend/social-tech-fe/src/features/articles/components/comment-article/use-article-comments.ts)). Sự kiện đến trước hay sau kết quả đều đúng.
+
+Hai màn hình từng chép cùng 150 dòng xử lý này, nên lỗi cũng có hai bản. Giờ cả hai dùng chung một hook.
+
+**Bước 3: để database giữ luật "mỗi người một cảm xúc".** Kiểm tra rồi mới thêm là không đủ: hai request có thể cùng kiểm tra thấy "chưa có". Unique index `(PostId, UserId)` chặn được; request thua đổi sang cập nhật ([PostRepository.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/PostRepository.cs)):
+
+```csharp
+catch (DbUpdateException)
+{
+    // A second click was faster and inserted the row.
+    if (await ReplaceAsync() == 0) throw;
+}
+```
+
+Thử 20 request cùng lúc trên MySQL: tất cả trả 200, database có đúng một dòng.
+
+**Vì sao lỗi luồng không bị test phát hiện?** Backend có API theo dõi và test của nó xanh, nhưng API nhận id số mà hồ sơ luôn giấu (`id = 0`), và không có nút nào gọi nó. Từng phần đúng, cả luồng thì đứt. Với luồng chính, hãy đi thử từ nút bấm tới database ít nhất một lần.
+
+**Đánh đổi.**
+
+- Tổng cảm xúc trên bảng tin có thể trễ tới 30 giây. Xóa cache mỗi lần ai đó bấm "Like" thì cache gần như vô dụng.
+- Danh sách bình luận là một dãy phẳng có ghi "Trả lời X", không phải cây. Phân trang và đếm đơn giản, đổi lại khó theo dõi một cuộc trao đổi dài.
+- Đổi token chưa hết hạn được phép, nên mỗi phiên có thể có vài access token cùng sống.
+
+**Keyword:** single-flight, race condition, unique constraint, upsert, optimistic UI, reconciliation
 
 ---
 
