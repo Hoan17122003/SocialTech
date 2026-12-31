@@ -7,6 +7,7 @@ using SocialBackEnd.Application.Features.Communities.Queries;
 using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.Community;
 using SocialBackEnd.Common.Models;
+using SocialBackEnd.Domain.Enums;
 using SocialBackEnd.Presentation.Extensions;
 
 namespace SocialBackEnd.Presentation.Controllers;
@@ -19,7 +20,7 @@ public sealed class CommunityController : ControllerBase
 {
     [HttpPost]
     public async Task<IActionResult> Create(
-        [FromBody] RequestCreateCommunity request, [FromServices] ICommandHandler<CreateCommunityCommand, int> handler, CancellationToken cancellationToken)
+        [FromBody] RequestSaveCommunity request, [FromServices] ICommandHandler<CreateCommunityCommand, int> handler, CancellationToken cancellationToken)
         => Ok(ApiResponse<int>.Ok(await handler.HandleAsync(new CreateCommunityCommand(User.GetUserId(), request), cancellationToken), "Đã tạo cộng đồng."));
 
     [HttpGet]
@@ -36,6 +37,43 @@ public sealed class CommunityController : ControllerBase
     public async Task<IActionResult> Get(
         [FromRoute] int communityId, [FromServices] IQueryHandler<GetCommunityQuery, CommunityView> handler, CancellationToken cancellationToken)
         => Ok(ApiResponse<CommunityView>.Ok(await handler.HandleAsync(new GetCommunityQuery(User.GetUserId(), communityId), cancellationToken)));
+
+    [HttpPut("{communityId:int}")]
+    public async Task<IActionResult> Update(
+        [FromRoute] int communityId, [FromBody] RequestSaveCommunity request,
+        [FromServices] ICommandHandler<UpdateCommunityCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new UpdateCommunityCommand(User.GetUserId(), communityId, request), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    [HttpDelete("{communityId:int}")]
+    public async Task<IActionResult> Delete(
+        [FromRoute] int communityId, [FromServices] ICommandHandler<DeleteCommunityCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new DeleteCommunityCommand(User.GetUserId(), communityId), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    /// <summary>People with this status, for the owner.</summary>
+    [HttpGet("{communityId:int}/members")]
+    public async Task<IActionResult> Members(
+        [FromRoute] int communityId,
+        [FromQuery, EnumDataType(typeof(CommunityMemberStatus))] CommunityMemberStatus status,
+        [FromQuery] Paganation paganation,
+        [FromServices] IQueryHandler<ListMembersQuery, List<DetailUserFollow>> handler,
+        CancellationToken cancellationToken)
+        => Ok(ApiResponse<List<DetailUserFollow>>.Ok(
+            await handler.HandleAsync(new ListMembersQuery(User.GetUserId(), communityId, status, paganation), cancellationToken)));
+
+    [HttpPost("{communityId:int}/members/{publicId:guid}/{decision:regex(^(accept|decline|ban|unban)$)}")]
+    public async Task<IActionResult> DecideMember(
+        [FromRoute] int communityId, [FromRoute] Guid publicId, [FromRoute] MemberDecision decision,
+        [FromServices] ICommandHandler<DecideMemberCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new DecideMemberCommand(User.GetUserId(), communityId, publicId, decision), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
 
     [HttpPut("{communityId:int}/membership")]
     public Task<IActionResult> Join(

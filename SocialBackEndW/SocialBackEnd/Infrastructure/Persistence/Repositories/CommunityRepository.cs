@@ -15,14 +15,18 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
     }
 
     /// <inheritdoc />
-    public async Task<bool> TryCreateAsync(Community community, CancellationToken cancellationToken = default)
+    public async Task<bool> TrySaveAsync(Community community, CancellationToken cancellationToken = default)
     {
-        var sameName = DbContext.Communities.Where(x => x.Slug == community.Slug);
+        var sameName = DbContext.Communities.Where(x => x.Slug == community.Slug && x.Id != community.Id);
         if (await sameName.AnyAsync(cancellationToken)) return false;
-        DbContext.Communities.Add(community);
+        if (community.Id == 0) DbContext.Communities.Add(community);
         try
         {
             await DbContext.SaveChangesAsync(cancellationToken);
+            // The chat keeps the name as its own title.
+            await DbContext.ChatConversations
+                .Where(x => x.CommunityId == community.Id && x.Title != community.Name)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Title, community.Name), cancellationToken);
             return true;
         }
         catch (DbUpdateException)
@@ -34,10 +38,30 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
     }
 
     /// <inheritdoc />
+    public async Task DeleteAsync(int communityId, CancellationToken cancellationToken = default)
+    {
+        // Locks the row: a new article waits here and then fails, instead of slipping in between the next steps.
+        await DbContext.Communities.Where(x => x.Id == communityId)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.UpdatedAtUtc, DateTime.UtcNow), cancellationToken);
+        // Without its community an article is public. Written for members only, it goes back to its author instead.
+        // Asked separately, because the MySQL provider cannot translate an update with a join.
+        if (await DbContext.Communities.AnyAsync(x => x.Id == communityId && x.Visibility == CommunityVisibility.Private, cancellationToken))
+            await DbContext.Posts
+                .Where(x => x.CommunityId == communityId
+                            && (x.Status == PostStatus.Published || x.Status == PostStatus.Locked || x.Status == PostStatus.PendingReview))
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, PostStatus.HiddenByAuthor), cancellationToken);
+        await DbContext.Posts.Where(x => x.CommunityId == communityId)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
+        await DbContext.ContentReports.Where(x => x.CommunityId == communityId)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
+        await DbContext.Communities.Where(x => x.Id == communityId).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
     public Task<List<CommunityView>> ListAsync(int viewerId, string? text, bool onlyJoined, Paganation paganation, CancellationToken cancellationToken = default)
     {
         var (skip, take) = paganation.ToRange();
-        return Public()
+        return DbContext.Communities
             .Where(x => (text == null || x.Name.Contains(text))
                         && (!onlyJoined || x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.Active)))
             .OrderByDescending(x => x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.Active))
@@ -51,15 +75,14 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
 
     /// <inheritdoc />
     public Task<CommunityView?> FindAsync(int communityId, int viewerId, CancellationToken cancellationToken = default)
-        => Public().Where(x => x.Id == communityId).Select(ToView(viewerId)).FirstOrDefaultAsync(cancellationToken);
-
-    // Nothing can create other kinds yet; they would also need a rule for who may read their articles.
-    private IQueryable<Community> Public() => DbContext.Communities.Where(x => x.Visibility == CommunityVisibility.Public);
+        => DbContext.Communities.Where(x => x.Id == communityId).Select(ToView(viewerId)).FirstOrDefaultAsync(cancellationToken);
 
     // Counted instead of read from MemberCount, which nothing keeps up to date.
     private static Expression<Func<Community, CommunityView>> ToView(int viewerId) => x => new CommunityView(
         x.Id, x.Name, x.Description,
         x.Members.Count(m => m.Status == CommunityMemberStatus.Active),
         x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.Active),
-        x.CreatedByUserId == viewerId);
+        x.CreatedByUserId == viewerId,
+        x.Visibility == CommunityVisibility.Private,
+        x.Members.Any(m => m.UserId == viewerId && m.Status == CommunityMemberStatus.PendingApproval));
 }

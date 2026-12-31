@@ -1,4 +1,7 @@
+using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Models;
 using SocialBackEnd.Domain.Entities;
+using SocialBackEnd.Domain.Enums;
 
 namespace SocialBackEnd.Application.Ports.Outbound.Repositories;
 
@@ -15,8 +18,16 @@ public interface ICommunityMembershipRepository : IRepository<CommunityMembershi
     /// <summary>Returns the user's membership in any state, tracked so that it can be changed.</summary>
     Task<CommunityMembership?> FindOwnAsync(int communityId, int userId, CancellationToken cancellationToken = default);
 
-    /// <summary>Saves a first membership. Does nothing when a second click was faster.</summary>
-    Task AddMemberAsync(int communityId, int userId, CancellationToken cancellationToken = default);
+    /// <summary>Saves a first membership. Does nothing and returns false when a second click was faster.</summary>
+    Task<bool> AddMemberAsync(int communityId, int userId, CommunityMemberStatus status, CancellationToken cancellationToken = default);
+
+    /// <summary>Saves a changed status.</summary>
+    /// <exception cref="Common.Exceptions.ConflicException">Someone else changed it since it was read, for example by a ban.</exception>
+    Task SaveStatusAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Lists people with this status, the longest waiting first, without the owner.</summary>
+    Task<List<DetailUserFollow>> ListAsync(
+        int communityId, CommunityMemberStatus status, Paganation paganation, CancellationToken cancellationToken = default);
 
     Task<bool> IsActiveAsync(int communityId, int userId, CancellationToken cancellationToken = default);
 }

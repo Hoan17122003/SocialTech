@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Exceptions;
+using SocialBackEnd.Common.Models;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 
@@ -37,17 +40,46 @@ public sealed class CommunityMembershipRepository
         => DbContext.CommunityMemberships.FirstOrDefaultAsync(x => x.CommunityId == communityId && x.UserId == userId, cancellationToken);
 
     /// <inheritdoc />
-    public async Task AddMemberAsync(int communityId, int userId, CancellationToken cancellationToken = default)
+    public async Task<bool> AddMemberAsync(int communityId, int userId, CommunityMemberStatus status, CancellationToken cancellationToken = default)
     {
-        DbContext.CommunityMemberships.Add(new CommunityMembership { CommunityId = communityId, UserId = userId });
+        DbContext.CommunityMemberships.Add(new CommunityMembership { CommunityId = communityId, UserId = userId, Status = status });
         try
         {
             await DbContext.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (DbUpdateException)
         {
             if (!await DbContext.CommunityMemberships.AnyAsync(x => x.CommunityId == communityId && x.UserId == userId, cancellationToken)) throw;
+            return false;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveStatusAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await DbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflicException("Trạng thái thành viên vừa thay đổi. Hãy tải lại trang.");
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<List<DetailUserFollow>> ListAsync(
+        int communityId, CommunityMemberStatus status, Paganation paganation, CancellationToken cancellationToken = default)
+    {
+        var (skip, take) = paganation.ToRange();
+        return DbContext.CommunityMemberships
+            .Where(x => x.CommunityId == communityId && x.Status == status && x.Role != CommunityMemberRole.Owner)
+            .OrderBy(x => x.Id)
+            .Skip(skip)
+            .Take(take)
+            .Select(x => new DetailUserFollow(x.User.PublicId, x.User.ProfileImageUrl ?? string.Empty, x.User.DisplayName))
+            .ToListAsync(cancellationToken);
     }
 
     /// <inheritdoc />

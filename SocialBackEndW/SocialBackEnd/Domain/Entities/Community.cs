@@ -26,15 +26,33 @@ public class Community : EntityBase
 
     public ICollection<ChatConversation> ChatConversations { get; set; } = new List<ChatConversation>();
 
-    /// <summary>A public community whose creator is its first member.</summary>
+    /// <summary>A community whose creator is its first member.</summary>
     /// <exception cref="ValidationException">The name has no letter or digit.</exception>
-    public static Community Create(string name, string? description, int ownerId)
+    public static Community Create(string name, string? description, bool isPrivate, int ownerId)
+    {
+        var community = new Community { CreatedByUserId = ownerId };
+        community.Edit(name, description, isPrivate);
+        community.Members.Add(new CommunityMembership { UserId = ownerId, Role = CommunityMemberRole.Owner });
+        return community;
+    }
+
+    /// <exception cref="ForbiddenException">Someone else created it.</exception>
+    public void EnsureOwner(int userId)
+    {
+        if (CreatedByUserId != userId) throw new ForbiddenException("Chỉ người tạo cộng đồng mới làm được việc này.");
+    }
+
+    /// <exception cref="ValidationException">The name has no letter or digit, or a private community would become public.</exception>
+    public void Edit(string name, string? description, bool isPrivate)
     {
         var slug = ToSlug(name);
         if (slug.Length == 0) throw new ValidationException("Tên cộng đồng phải có chữ cái hoặc chữ số.");
-        var community = new Community { Name = name.Trim(), Slug = slug, Description = description?.Trim(), CreatedByUserId = ownerId };
-        community.Members.Add(new CommunityMembership { UserId = ownerId, Role = CommunityMemberRole.Owner });
-        return community;
+        // Its members wrote for members only; opening it would show all of that to everyone.
+        if (!isPrivate && Visibility == CommunityVisibility.Private) throw new ValidationException("Không thể chuyển cộng đồng kín thành công khai.");
+        Name = name.Trim();
+        Slug = slug;
+        Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        if (isPrivate) Visibility = CommunityVisibility.Private;
     }
 
     /// <summary>"Lập trình .NET" becomes "lap-trinh-net", so names that look alike cannot exist side by side.</summary>

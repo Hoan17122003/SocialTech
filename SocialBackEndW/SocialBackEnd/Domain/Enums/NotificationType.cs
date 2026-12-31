@@ -11,5 +11,7 @@ public enum NotificationType
     NewFollower = 5,
     FollowRequest = 6,
     FollowAccepted = 7,
-    ModerationDecision = 8
+    ModerationDecision = 8,
+    CommunityRequest = 9,
+    CommunityAccepted = 10
 }

@@ -16,7 +16,9 @@ public sealed class CommunityMembershipConfiguration : IEntityTypeConfiguration<
             .HasConversion<int>()
             .IsRequired();
 
+        // Checked on every update, so that "leave" cannot overwrite a ban of the same moment.
         builder.Property(x => x.Status)
+            .IsConcurrencyToken()
             .HasConversion<int>()
             .IsRequired();
 

@@ -1,5 +1,6 @@
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles;
+using SocialBackEnd.Application.Features.Communities;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -18,6 +19,7 @@ public sealed record CreateCommentCommand(int UserId, int ArticleId, RequestCrea
 public sealed class CreateCommentHandler(
     IArticleReadStore articles,
     ICommentRepository comments,
+    ICommunityMembershipRepository memberships,
     IUserRepository users,
     IEntityMediaStorageService media,
     IEventOutbox outbox,
@@ -26,7 +28,7 @@ public sealed class CreateCommentHandler(
 {
     /// <summary>Stores a comment or reply. Others see it, and are notified, after the content check.</summary>
     /// <exception cref="NotFoundException">The article or the parent comment does not exist.</exception>
-    /// <exception cref="ForbiddenException">The article is locked.</exception>
+    /// <exception cref="ForbiddenException">The article is locked, or the user is banned from its community.</exception>
     /// <exception cref="ValidationException">Depth and parent contradict each other, or the parent belongs to another article.</exception>
     public async Task<CommentView> HandleAsync(CreateCommentCommand command, CancellationToken cancellationToken = default)
     {
@@ -36,6 +38,7 @@ public sealed class CreateCommentHandler(
         var article = await articles.FindAsync(command.ArticleId, command.UserId, cancellationToken)
             ?? throw new NotFoundException("Bài viết không tồn tại.");
         if (article.Status == PostStatus.Locked) throw new ForbiddenException("Bài viết đã bị khóa bình luận.");
+        await memberships.EnsureCanCommentAsync(article.CommunityId, command.UserId, cancellationToken);
         if (request.ParentCommentId is { } parentId)
         {
             var parent = await comments.GetByIdAsync(parentId, cancellationToken)

@@ -29,8 +29,9 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
     /// <inheritdoc />
     public async Task<IReadOnlyList<ArticleRow>> GetPublishedAsync(int? beforeId, int take, CancellationToken cancellationToken = default)
     {
-        // The same list for everyone, because it is cached. Articles of private accounts appear in the "followed" list.
-        var articles = db.Posts.Published().Where(x => !x.Author.IsPrivateAccount);
+        // The same list for everyone, because it is cached. Articles of private accounts appear in the "followed" list,
+        // those of private communities on the community's page.
+        var articles = db.Posts.Published().OutsidePrivateCommunities().Where(x => !x.Author.IsPrivateAccount);
         // Keyset paging: the index jumps straight to the position. OFFSET would read and discard every earlier row,
         // and repeat rows when someone publishes between two pages.
         if (await FindPositionAsync(beforeId, cancellationToken) is { } last)
@@ -139,7 +140,8 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
     /// <inheritdoc />
     public async Task<ArticleAnnouncement?> GetAnnouncementAsync(int articleId, CancellationToken cancellationToken = default)
     {
-        var article = await db.Posts.Published()
+        // Followers need not be members, and the announcement carries title and text.
+        var article = await db.Posts.Published().OutsidePrivateCommunities()
             .Where(x => x.Id == articleId)
             .Select(x => new
             {
