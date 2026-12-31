@@ -29,7 +29,12 @@ public sealed class UpdateCommentHandler(
         var needsReview = comment.RequestStatus(command.Request.Status ?? comment.Status, contentChanged: body != comment.Body);
         comment.Body = body;
         comment.UpdatedAtUtc = DateTime.UtcNow;
-        if (needsReview) outbox.Add(comment.Id, new CommentSubmittedIntegrationEvent(comment.Id, isNew));
+        if (needsReview)
+        {
+            comments.KeepPending(comment);
+            outbox.Add(comment.Id, new CommentSubmittedIntegrationEvent(comment.Id, isNew));
+        }
+
         // One save is already one transaction.
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await feedCache.InvalidateAsync();

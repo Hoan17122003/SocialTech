@@ -47,7 +47,12 @@ public sealed class UpdateArticleHandler(
             {
                 foreach (var attachment in removed) attachments.Remove(attachment);
                 foreach (var file in files) article.Attachments.Add(file.ToAttachment());
-                if (needsReview) outbox.Add(article.Id, new ArticleSubmittedIntegrationEvent(article.Id));
+                if (needsReview)
+                {
+                    posts.KeepPending(article);
+                    outbox.Add(article.Id, new ArticleSubmittedIntegrationEvent(article.Id));
+                }
+
                 return Task.CompletedTask;
             }, cancellationToken);
         }

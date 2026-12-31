@@ -21,6 +21,9 @@ public sealed class CommentRepository : RepositoryBase<Comment>, ICommentReposit
             .FirstOrDefaultAsync(x => x.Id == commentId, cancellationToken);
 
     /// <inheritdoc />
+    public void KeepPending(Comment comment) => DbContext.Entry(comment).Property(x => x.Status).IsModified = true;
+
+    /// <inheritdoc />
     public async Task<bool> TryDecideAsync(int commentId, DateTime? readUpdatedAtUtc, CommentStatus status, CancellationToken cancellationToken = default)
         => await DbContext.Comments
             .Where(x => x.Id == commentId && x.Status == CommentStatus.PendingReview && x.UpdatedAtUtc == readUpdatedAtUtc)

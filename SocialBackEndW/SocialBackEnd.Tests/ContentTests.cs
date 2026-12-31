@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using SocialBackEnd.Common.Models.Storage;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles.Commands;
 using SocialBackEnd.Application.Features.Articles.Queries;
@@ -107,6 +108,24 @@ public sealed class ContentTests : IDisposable
 
         await _context.DeliverAsync();
         Assert.Equal(["nội dung", "xấu"], checks);
+        Assert.Equal(PostStatus.RemovedByModerator, Article(id).Status);
+    }
+
+    /// <summary>The old text is approved while its edit is still uploading a file. The edit must not inherit that approval.</summary>
+    [Fact]
+    public async Task Approval_during_an_edit_does_not_publish_the_edit()
+    {
+        var id = await CreateAsync();
+        _context.Moderator.ReviewAsync(default!).ReturnsForAnyArgs(call => new ModerationVerdict(call.ArgAt<ContentToReview>(0).Body != "xấu", ""));
+        _context.Media.SaveAttachmentsAsync(default!, []).ReturnsForAnyArgs(async _ =>
+        {
+            await _context.DeliverAsync();
+            return (IReadOnlyList<StoredMediaFile>)[new StoredMediaFile("key/a.mp4", "a.mp4", "mp4", 1)];
+        });
+
+        await UpdateAsync(id, new RequestUpdateArticle { Content = "xấu", Attachments = [new FormFile(new MemoryStream([1]), 0, 1, "f", "a.mp4")] });
+        Assert.Equal(PostStatus.PendingReview, Article(id).Status);
+        await _context.DeliverAsync();
         Assert.Equal(PostStatus.RemovedByModerator, Article(id).Status);
     }
 

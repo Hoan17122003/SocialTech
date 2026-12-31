@@ -13,6 +13,12 @@ public interface ICommentRepository : IRepository<Comment>
     /// <returns>False when the verdict is outdated.</returns>
     Task<bool> TryDecideAsync(int commentId, DateTime? readUpdatedAtUtc, CommentStatus status, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Writes "pending" with the next save even if the comment was already pending when it was read: it may have been
+    /// approved since, and that approval was not about the new text.
+    /// </summary>
+    void KeepPending(Comment comment);
+
     /// <summary>True when replies or reports point to the comment, so it cannot be deleted.</summary>
     Task<bool> IsReferencedAsync(int commentId, CancellationToken cancellationToken = default);
 }

@@ -15,6 +15,12 @@ public interface IPostRepository : IRepository<Post>
     /// <returns>False when the verdict is outdated.</returns>
     Task<bool> TryDecideAsync(int articleId, DateTime? readUpdatedAtUtc, PostStatus status, DateTime? publishedAtUtc, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Writes "pending" with the next save even if the article was already pending when it was read: it may have been
+    /// approved since, and that approval was not about the new text.
+    /// </summary>
+    void KeepPending(Post article);
+
     Task<bool> IsReportedAsync(int articleId, CancellationToken cancellationToken = default);
 
     /// <summary>Deletes comments and reactions of an article, which would otherwise keep it from being deleted. Runs immediately.</summary>

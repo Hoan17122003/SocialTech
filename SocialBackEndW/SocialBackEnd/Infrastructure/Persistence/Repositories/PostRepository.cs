@@ -16,6 +16,9 @@ public sealed class PostRepository : RepositoryBase<Post>, IPostRepository
         => DbContext.Posts.Include(x => x.Attachments).FirstOrDefaultAsync(x => x.Id == articleId, cancellationToken);
 
     /// <inheritdoc />
+    public void KeepPending(Post article) => DbContext.Entry(article).Property(x => x.Status).IsModified = true;
+
+    /// <inheritdoc />
     public async Task<bool> TryDecideAsync(int articleId, DateTime? readUpdatedAtUtc, PostStatus status, DateTime? publishedAtUtc, CancellationToken cancellationToken = default)
         // Check and change in one statement, so an edit cannot slip in between.
         => await DbContext.Posts
