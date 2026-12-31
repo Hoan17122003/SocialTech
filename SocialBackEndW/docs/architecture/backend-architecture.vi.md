@@ -359,6 +359,7 @@ Code: [Features/Communities](../../SocialBackEnd/Application/Features/Communitie
 | Xem người chờ duyệt, thành viên, người bị cấm (quản lý) | `GET /api/Community/{id}/members?status=PendingApproval\|Active\|Banned` |
 | Duyệt, từ chối, cấm, bỏ cấm (quản lý) | `POST /api/Community/{id}/members/{publicId}/accept\|decline\|ban\|unban` |
 | Đặt hoặc thôi quản lý, chuyển quyền sở hữu (chủ) | `POST /api/Community/{id}/members/{publicId}/promote\|demote\|makeowner` |
+| Gỡ bài khỏi cộng đồng (quản lý) | `DELETE /api/Community/{id}/articles/{articleId}` |
 | Đọc bài | `GET /api/Article/list/Community?community={id}` |
 | Đăng bài | `POST /api/Article/create` kèm `ComunityId` |
 
@@ -367,13 +368,16 @@ Code: [Features/Communities](../../SocialBackEnd/Application/Features/Communitie
 - Công khai chuyển thành kín được, nhưng không có chiều ngược lại, vì bài viết cho thành viên sẽ bị lộ.
 - **Vai trò:** mỗi cộng đồng có đúng một chủ. Quản lý chỉ quyết định về thành viên thường; chủ quyết định mọi việc. Quyền đọc từ cột `Role` của bảng thành viên, còn `CreatedByUserId` chỉ là lịch sử. Rời hoặc bị cấm thì mất vai trò.
 - **Cấm:** người bị cấm không đăng, không bình luận và không vào lại được, và mất phòng chat ngay. Ở cộng đồng công khai họ vẫn đọc được bài.
+- **Gỡ bài:** bài chỉ rời cộng đồng, vẫn thuộc về tác giả, và tác giả được báo. Bài của cộng đồng công khai vẫn công khai; bài của cộng đồng kín chuyển thành "ẩn". Quản lý không gỡ được bài của chủ hoặc quản lý khác. Gỡ bài khỏi toàn hệ thống vẫn là việc của người kiểm duyệt. Tác giả còn là thành viên thì đăng lại vào cộng đồng được; muốn chặn thì cấm người đó.
+- **Bài đang bị khóa trong cộng đồng kín** không chuyển thành "ẩn" mà thành "bị kiểm duyệt gỡ", cả khi gỡ bài lẫn khi xóa cộng đồng. Nếu không, tác giả có thể sửa và đăng lại để thoát lệnh khóa.
 - **Xóa:** phòng chat, danh sách thành viên và thông báo liên quan mất theo. Tin chat trong Cassandra, ảnh và chỉ mục tìm kiếm được xóa ở chạy nền; bài viết thuộc về tác giả nên được giữ. Bài của cộng đồng kín chuyển thành "ẩn", chỉ tác giả thấy.
 - Tên được đổi thành `Slug` không dấu và slug là duy nhất, nên "Lập trình" và "lap trinh" không cùng tồn tại.
 - Phòng chat đi theo tư cách thành viên: tham gia là thấy, rời là mất. `ChatAccessPolicy` đã có sẵn luật này.
 - Chủ phải chuyển quyền sở hữu rồi mới rời được. Khi rời, dòng dữ liệu vẫn còn, nên người bị cấm không thoát lệnh cấm bằng cách rời rồi vào lại.
 - **Bình luận trực tiếp:** với bài mà không phải ai cũng đọc được, SignalR chỉ gửi id. Trình duyệt hỏi lại API, nơi quyền được kiểm tra. Vì vậy người vừa bị cấm không nhận được nội dung mới dù trang còn mở.
-- **Giới hạn:** tin nhắn được gửi đúng khoảnh khắc cộng đồng bị xóa có thể còn sót trong Cassandra, nhưng không ai mở được.
-- **Chưa có:** quản lý gỡ bài khỏi cộng đồng, giải thích dài cho từng điều nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
+- **Tin gửi đúng lúc xóa:** có thể được ghi sau khi `PurgeChat` đã chạy. `UpdateInboxPreview` thấy phòng chat không còn thì phát lại hai sự kiện dọn dẹp.
+- **Giới hạn:** cảm xúc thả vào tin nhắn đúng khoảnh khắc đó không phát sự kiện nào, nên có thể còn sót một dòng trong Cassandra. Không ai xem được dòng này.
+- **Chưa có:** giải thích dài cho từng điều nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
 
 ## 6. Chạy nhiều server
 

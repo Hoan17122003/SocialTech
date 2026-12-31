@@ -1477,7 +1477,36 @@ Cộng đồng nằm ở MySQL, tin chat ở Cassandra, ảnh ở MinIO, chỉ m
 
 **Đánh đổi.** Dữ liệu biến mất sau khoảng một giây chứ không phải ngay lập tức. Người dùng không thấy khác biệt, vì phòng chat đã mất trong MySQL ngay từ đầu.
 
-**Keyword:** thin event, claim check, revocation, single source of truth, eventual consistency, saga
+### 23.4. Tin nhắn đến sau khi đã dọn
+
+Người gửi được kiểm tra quyền, rồi cộng đồng bị xóa và dọn xong, rồi tin mới được ghi vào Cassandra. Không còn ai biết để xóa tin đó.
+
+**Suy nghĩ.** Có hai chỗ để kiểm tra lại:
+
+1. *Ngay sau khi ghi, trên đường gửi tin.* Đúng, nhưng mọi tin nhắn phải trả thêm một câu truy vấn cho một chuyện hầu như không xảy ra.
+2. *Ở làn nền.* Mỗi tin vốn đã đi qua `UpdateInboxPreview`, và handler này cập nhật dòng phòng chat trong MySQL. Cập nhật được một dòng nghĩa là phòng chat còn. Chỉ khi không cập nhật được dòng nào mới cần hỏi thêm.
+
+**Sau** ([UpdateInboxPreview.cs](../../SocialBackEnd/Application/Features/Chat/EventHandlers/UpdateInboxPreview.cs)):
+
+```csharp
+if (isUpdated) return;
+...
+if (await conversations.ExistsAsync(message.ConversationKey, cancellationToken)) return;
+outbox.Add(message.SenderUserId, new ChatDeletedIntegrationEvent(message.ConversationKey));
+outbox.Add(message.SenderUserId, new ChatSearchCleanupIntegrationEvent(message.ConversationKey));
+```
+
+Không có code dọn dẹp mới: hai sự kiện cũ chạy lại được nhiều lần, nên chỉ cần phát lại.
+
+**Đánh đổi.** Tin sót tồn tại thêm vài giây. Nếu server sập ngay giữa lúc ghi Cassandra và lúc phát sự kiện thì tin vẫn sót, vì sự kiện chat không đi qua outbox để giữ tốc độ gửi.
+
+### 23.5. Một quy tắc, hai đường vào
+
+Gỡ một bài khỏi cộng đồng và xóa cả cộng đồng có cùng câu hỏi: bài rời cộng đồng kín thì ai được đọc? Viết hai lần thì sớm muộn hai câu trả lời sẽ khác nhau, và một bên làm lộ bài.
+
+Vì vậy [CommunityRepository.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/CommunityRepository.cs) chỉ có một hàm `ReleaseAsync(articles, ...)`; hai đường vào chỉ khác nhau ở tập bài được truyền vào. Khi gom lại, một lỗ hổng cũ lộ ra: bài **bị khóa** cũng được chuyển thành "ẩn", mà bài ẩn thì tác giả sửa và đăng lại được. Sửa một chỗ là cả hai đường cùng đúng.
+
+**Keyword:** thin event, claim check, revocation, single source of truth, eventual consistency, compensating action, idempotency
 
 ---
 
