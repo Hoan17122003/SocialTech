@@ -3,6 +3,9 @@ import type { ApiResponse } from '@/common/types/api';
 
 export type ArticleStatus = 'Draft' | 'Published' | 'Archived';
 
+/** Set by the server while the content check runs; only the author sees such an article. */
+export const PENDING_REVIEW = 'PendingReview';
+
 export type CreateArticleRequest = {
     title: string;
     content?: string;
@@ -28,6 +31,7 @@ export type ArticleDetail = {
     nameAuthor: string;
     publicIdAuthor: string;
     avatarAuthor: string;
+    status?: string;
 };
 
 export type BasicArticle = ArticleDetail & {
@@ -36,7 +40,8 @@ export type BasicArticle = ArticleDetail & {
 
 export type RequestGetNewsPaper = {
     limit: number;
-    page: number;
+    /** Id of the last article already shown; missing for the first page. */
+    before?: number;
 };
 
 export type CommentAuthorModelView = {

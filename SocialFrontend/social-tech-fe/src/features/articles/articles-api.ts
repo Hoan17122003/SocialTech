@@ -5,6 +5,7 @@ import {
     type ArticleDetailResponse,
     type CreateArticleRequest,
     type UpdateArticleRequest,
+    type RequestGetNewsPaper,
     type RequestWriteComment,
     type CommentsOfArticleResponse,
     type CommentView,
@@ -26,11 +27,8 @@ export const articlesApi = {
     remove(articleId: number) {
         return httpClient.delete(`/api/Article/delete/${articleId}`);
     },
-    news(requestGetNewPapers: PaganationRequest) {
-        const query = toQueryString({
-            'paganation.page': requestGetNewPapers.page,
-            'paganation.limit': requestGetNewPapers.limit,
-        });
+    news({ limit, before }: RequestGetNewsPaper) {
+        const query = toQueryString({ 'paganation.limit': limit, before });
 
         return httpClient.get<ResponseGetNewsPaper>(`/api/Article/news${query}`);
     },

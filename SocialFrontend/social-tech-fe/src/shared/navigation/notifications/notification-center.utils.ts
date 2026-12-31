@@ -6,6 +6,7 @@ function mapNotificationType(value?: string | null): NotificationItem['type'] {
             return 'success';
         case 'warning':
         case 'warn':
+        case 'contentrejected':
             return 'warning';
         case 'comment':
         case 'comment-reply':
@@ -54,9 +55,11 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
         const title =
             payload.type === 'CommentReply'
                 ? 'Phản hồi bình luận'
-                : type === 'comment'
-                  ? 'Bình luận mới'
-                  : 'Bài viết mới';
+                : payload.type === 'ContentRejected'
+                  ? 'Nội dung không được duyệt'
+                  : type === 'comment'
+                    ? 'Bình luận mới'
+                    : 'Bài viết mới';
         return {
             id: createNotificationId(payload.id),
             title,

@@ -141,7 +141,7 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
                 });
             }
             setCommentDraftByArticleId((current) => ({ ...current, [article.id]: '' }));
-            showNotice('Đã gửi bình luận.');
+            showNotice('Đã gửi bình luận, mọi người sẽ thấy sau khi kiểm duyệt.');
         } catch (err) {
             console.error('Failed to comment article:', err);
             showNotice('Không thể gửi bình luận. Vui lòng thử lại.');

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { formatDateTime } from '@/common/utils/format-date';
 import { Card } from '@/shared/ui/card';
 import { AvatarImage } from '@/shared/ui/avatar-image';
+import { PENDING_REVIEW } from '@/features/articles/contracts';
 import type { ArticleCardProps } from '../types';
 import { REACTIONS } from '../constants';
 import {
@@ -74,6 +75,9 @@ export function ArticleCard({
                         <p className="mt-0.5 text-[11px] text-[var(--muted)]">
                             {formatDateTime(article.createDate)} · {cat}
                         </p>
+                        {article.status === PENDING_REVIEW && (
+                            <p className="mt-0.5 text-[11px] font-bold text-amber-500">Đang kiểm duyệt · chỉ bạn thấy bài này</p>
+                        )}
                     </div>
                 </Link>
                 <div className="relative" data-news-actions>

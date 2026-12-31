@@ -13,7 +13,7 @@ import { NewsEmptyState, NewsLoading } from './news-composer/ui/NewsState';
 import type { Reaction } from './news-composer/types';
 
 export function NewComposer() {
-    const { articles, setArticles, loading, isDemoMode } = useNewsFeed();
+    const { articles, setArticles, loading, isDemoMode, hasMore, loadingMore, loadMoreFailed, loadMore } = useNewsFeed();
     const [activeTab, setActiveTab] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
     const interactions = useNewsInteractions({ isDemoMode, setArticles });
@@ -83,6 +83,23 @@ export function NewComposer() {
                             onSubmitComment: (event, article) => void interactions.submitComment(event, article),
                         }}
                     />
+                )}
+                {hasMore && (
+                    <div className="mt-6 flex flex-col items-center gap-2">
+                        {loadMoreFailed && (
+                            <p role="alert" className="text-xs text-rose-500">
+                                Không tải được thêm bài viết. Vui lòng thử lại.
+                            </p>
+                        )}
+                        <button
+                            type="button"
+                            disabled={loadingMore}
+                            onClick={() => void loadMore()}
+                            className="rounded-full border border-[var(--line)] px-5 py-2 text-sm font-bold text-[var(--foreground)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                        >
+                            {loadingMore ? 'Đang tải...' : 'Tải thêm'}
+                        </button>
+                    </div>
                 )}
             </SectionShell>
         </div>
