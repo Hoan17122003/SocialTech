@@ -188,6 +188,7 @@ Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 
 - Theo dõi bằng `PublicId`: `POST /api/User/follow/{publicId}` và `unfollow/{publicId}`. Id số không bao giờ ra khỏi backend. Hai người theo dõi nhau thì chat 1-1 được.
 - Tài khoản riêng tư: theo dõi trở thành **yêu cầu**, chủ tài khoản trả lời ở `follow-requests/{publicId}/accept` hoặc `decline`. Người đang theo dõi từ trước được giữ nguyên.
+- Chủ tài khoản xem người theo dõi ở `GET /api/User/followers` và gỡ bằng `DELETE /api/User/followers/{publicId}`. Người bị gỡ không được báo; với tài khoản riêng tư, họ mất quyền xem ngay và phải gửi yêu cầu lại.
 - Tìm người bằng `GET /api/User/search?text=`.
 - Vai trò kiểm duyệt do admin cấp ở `PUT /api/User/moderator/{publicId}`. Admin đầu tiên phải đặt trong database.
 - Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
@@ -274,7 +275,8 @@ Code: [Features/Comments](../../SocialBackEnd/Application/Features/Comments/)
 Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết định, `AnnounceComment` báo cho tác giả bài, người được trả lời và những ai đang mở bài. Mọi tệp đính kèm được quét virus; AI chỉ kiểm tra chữ, chưa kiểm tra nội dung ảnh. Sửa bình luận sẽ kiểm duyệt lại, nhưng không thông báo lần nữa.
 
 - Danh sách trả về cả bình luận lẫn trả lời, mới nhất trước; `replyToName` cho biết đang trả lời ai. Nhờ vậy số đếm khớp với danh sách.
-- Bài bị khóa thì không ai bình luận được, trả lỗi 403.
+- Bài bị khóa thì không ai bình luận được, cũng không gửi lại được bình luận đã bị gỡ; trả lỗi 403.
+- Bình luận bị AI gỡ thì tác giả sửa rồi gửi lại được (`canResubmit`). Do người gỡ thì chỉ khiếu nại được.
 - Mỗi trang tối đa 100 dòng, giống mọi danh sách dùng `Paganation`.
 
 ### 5.5 Thông báo
@@ -341,6 +343,23 @@ Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanne
 - Máy quét không trả lời rõ ràng thì tệp **tiếp tục bị ẩn**. Sau 3 lần thử, sự kiện vào dead-letter.
 - `VirusScan:Enabled=false` coi mọi tệp là sạch, chỉ dùng cho máy dev không chạy ClamAV.
 - Cổng của ClamAV chỉ mở cho chính máy đó, vì nó không có mật khẩu.
+
+### 5.10 Cộng đồng
+
+Code: [Features/Communities](../../SocialBackEnd/Application/Features/Communities/), [CommunityController.cs](../../SocialBackEnd/Presentation/Controllers/CommunityController.cs)
+
+| Việc | API |
+|---|---|
+| Tạo, liệt kê, xem | `POST`, `GET /api/Community`, `GET /api/Community/{id}` |
+| Tham gia, rời | `PUT`, `DELETE /api/Community/{id}/membership` |
+| Đọc bài | `GET /api/Article/list/Community?community={id}` |
+| Đăng bài | `POST /api/Article/create` kèm `ComunityId` |
+
+- Mọi cộng đồng đều công khai: ai cũng đọc và tham gia được, nhưng chỉ thành viên được đăng. Bài vẫn qua kiểm duyệt và vẫn xuất hiện ở bảng tin chung.
+- Tên được đổi thành `Slug` không dấu và slug là duy nhất, nên "Lập trình" và "lap trinh" không cùng tồn tại.
+- Phòng chat đi theo tư cách thành viên: tham gia là thấy, rời là mất. `ChatAccessPolicy` đã có sẵn luật này.
+- Người tạo không rời được. Người bị cấm không vào lại được, vì khi rời thì dòng dữ liệu vẫn còn.
+- **Chưa có:** cộng đồng kín, chỗ cấm thành viên, sửa hoặc xóa cộng đồng, nội quy. Cột `MemberCount`, `PostCount` chưa được dùng; số thành viên được đếm trực tiếp.
 
 ## 6. Chạy nhiều server
 

@@ -1,6 +1,6 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 20 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 21 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
 2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 đến 20 từ các commit sau đó).
@@ -34,6 +34,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [18](#bài-18) | Object Pool, chỉ nạp thứ cần dùng | Hệ thống làm lại việc đã làm |
 | [19](#bài-19) | Rich domain model, một nơi quyết định quyền xem | Luật rải rác, AI từ chối là hết cách |
 | [20](#bài-20) | Health check, cảnh báo, thu hồi token | Việc nền hỏng mà không ai biết |
+| [21](#bài-21) | Open/closed, invariant trong entity | Thêm chức năng mà ít sửa code cũ |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -1278,6 +1279,56 @@ Sau proxy, mọi request có cùng một IP, nên mọi khách chưa đăng nh�
 - Kết nối SignalR đang mở của thiết bị khác vẫn sống tới khi nó ngắt, vì token chỉ được kiểm tra lúc kết nối.
 
 **Keyword:** liveness, readiness, graceful degradation, consumer lag, alert fatigue, token revocation, trusted proxy
+
+---
+
+<a id="bài-21"></a>
+
+## Bài 21. Kiểm tra kiến trúc bằng một chức năng mới
+
+**Vấn đề.** Cộng đồng có bảng trong database nhưng chưa có chức năng. Đây là dịp kiểm tra các bài trước: thêm một chức năng thì phải **sửa** bao nhiêu code cũ?
+
+| Phần | Việc phải làm |
+|---|---|
+| Tạo, tham gia, rời, liệt kê | Thêm file mới trong `Features/Communities`, một controller và hai repository |
+| Bài trong cộng đồng | Thêm một nhánh vào `ListAsync` và hai cột vào read model; phân trang, quyền xem, cảm xúc và lưu bài dùng lại nguyên vẹn |
+| Kiểm duyệt, quét virus, thông báo | Không sửa gì |
+| Phòng chat | Không sửa gì, vì `ChatAccessPolicy` hỏi bảng thành viên |
+
+**Lỗ hổng tìm thấy trên đường đi.** API tạo bài đã nhận `ComunityId` từ lâu nhưng không kiểm tra: người ngoài gắn được bài vào bất kỳ cộng đồng nào.
+
+**Trước:**
+
+```csharp
+CommunityId = request.ComunityId,
+```
+
+**Sau** ([CommunityRules.cs](../../SocialBackEnd/Application/Features/Communities/CommunityRules.cs)), gọi trước khi tạo bài và khi chuyển bài sang cộng đồng khác:
+
+```csharp
+await memberships.EnsureCanPostAsync(request.ComunityId, command.UserId, cancellationToken);
+```
+
+Luật này cần đọc database nên nằm ở Application. Luật chỉ cần dữ liệu của chính nó, như "người tạo không được rời", thì nằm trong entity ([CommunityMembership.cs](../../SocialBackEnd/Domain/Entities/CommunityMembership.cs)):
+
+```csharp
+public void Leave()
+{
+    if (Role == CommunityMemberRole.Owner) throw new ValidationException("...");
+    if (Status != CommunityMemberStatus.Banned) Status = CommunityMemberStatus.Left;
+}
+```
+
+Vì sao rời mà không xóa dòng? Nếu xóa, người bị cấm chỉ cần rời rồi vào lại là hết bị cấm.
+
+**Hai người cùng tạo một tên, hoặc bấm "Tham gia" hai lần.** Kiểm tra trước rồi mới lưu luôn có khe hở ở giữa. Chốt thật là unique index trong database, như [bài 17](#bài-17); code chỉ dịch lỗi của nó thành câu trả lời dễ hiểu.
+
+**Đánh đổi.**
+
+- Số thành viên được đếm mỗi lần đọc, không lưu sẵn. Luôn đúng, nhưng chậm dần khi có cộng đồng rất đông. Lúc đó mới nên lưu sẵn.
+- Chỉ có cộng đồng công khai. Cộng đồng kín cần thêm điều kiện trong `VisibleTo`, và làm nửa vời ở đó là lộ bài.
+
+**Keyword:** open/closed principle, invariant, soft delete, unique constraint, denormalization
 
 ---
 
