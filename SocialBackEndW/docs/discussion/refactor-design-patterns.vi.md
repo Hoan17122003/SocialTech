@@ -1,9 +1,9 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 16 chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 18 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
-2. **Trước**: code cũ (trích từ commit `a1bb4e6`; riêng bài 16 từ `5fc1b4e`).
+2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 và 18 từ các commit sau đó).
 3. **Suy nghĩ**: vì sao đi tới cách sửa này, đã cân nhắc hướng nào khác.
 4. **Sau**: code đang chạy, kèm link file.
 5. **Đánh đổi**: cái giá phải trả, và khi nào không nên làm vậy.
@@ -31,6 +31,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [15](#bài-15) | Fitness function | Kiến trúc hỏng dần theo thời gian |
 | [16](#bài-16) | Quarantine, fail closed | Tệp tải lên có thể chứa virus |
 | [17](#bài-17) | Single-flight, ràng buộc ở database | Hai việc cùng lúc phá hỏng nhau |
+| [18](#bài-18) | Object Pool, chỉ nạp thứ cần dùng | Hệ thống làm lại việc đã làm |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -467,7 +468,7 @@ do
 } while (slice.Count == SliceSize);
 ```
 
-Chống trùng cho từng email ([NotifyFollowers.cs](../../SocialBackEnd/Application/Features/Articles/EventHandlers/NotifyFollowers.cs)):
+`NotifyFollowers` gửi thông báo trong app rồi chuyển lô đó cho `EmailFollowers`. Chống trùng cho từng email ([EmailFollowers.cs](../../SocialBackEnd/Application/Features/Articles/EventHandlers/EmailFollowers.cs)):
 
 ```csharp
 // Claimed before sending: after a crash in between one email is missing, which annoys less than a second copy.
@@ -509,17 +510,26 @@ catch (Exception ex) when (!token.IsCancellationRequested)
 
 **Vấn đề.** Consumer xử lý từng message. Kiểm duyệt AI mất vài giây, gửi 100 email cũng vậy. Nếu nằm chung hàng, preview chat và thông báo bình luận phải chờ.
 
-**Suy nghĩ.** Tên gọi lấy từ vách ngăn của tàu: một khoang ngập nước thì các khoang khác vẫn khô. Chia thành hai làn, mỗi làn có topic, consumer group và luồng riêng.
+**Suy nghĩ.** Tên gọi lấy từ vách ngăn của tàu: một khoang ngập nước thì các khoang khác vẫn khô. Chia thành bốn làn, mỗi làn có topic và luồng riêng: `Fast`, `Background` (kiểm duyệt, quét virus), `AccountEmail` (chào mừng, quên mật khẩu) và `MassEmail` (báo cho follower).
 
 **Sau** ([KafkaEventConsumer.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventConsumer.cs)):
 
 ```csharp
-consumer.Subscribe(_lane == KafkaLane.Fast
-    ? [_options.Topics.Notification, _options.Topics.DomainEvents, _options.Topics.CommentCreate, _options.Topics.ChatMessageSent]
-    : [_options.Topics.Background]);
+public static string[] TopicsOf(KafkaLane lane, KafkaTopicOptions topics) => lane switch
+{
+    KafkaLane.Fast => [topics.DomainEvents, topics.CommentCreate, topics.ChatMessageSent],
+    KafkaLane.Background => [topics.Background],
+    KafkaLane.AccountEmail => [topics.Notification],
+    KafkaLane.MassEmail => [topics.MassEmail],
+    _ => throw new ArgumentOutOfRangeException(nameof(lane))
+};
 ```
 
-Sự kiện nào vào làn chậm do publisher quyết định ([KafkaEventPublisher.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventPublisher.cs)). Hai làn là hai đối tượng của **cùng một class**:
+Bản đầu chỉ có hai làn, và email nằm chung với kiểm duyệt. Khi máy chủ thư hỏng, bài mới phải chờ gần một phút mới được duyệt. Số đo ở [bài 18](#bài-18).
+
+**Bẫy khi tách làn:** consumer group mới bắt đầu đọc từ message **cũ nhất** còn lưu. Nếu `AccountEmail` dùng group mới, mọi email chào mừng và quên mật khẩu còn trong Kafka sẽ được gửi lại. Vì vậy nó dùng chung group với làn `Fast`, làn đã đọc topic này trước đó.
+
+Sự kiện nào vào làn chậm do publisher quyết định ([KafkaEventPublisher.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventPublisher.cs)). Bốn làn là bốn đối tượng của **cùng một class**:
 
 ```csharp
 // Registered by hand: AddHostedService keeps only one instance per class.
@@ -529,7 +539,7 @@ foreach (var lane in Enum.GetValues<KafkaLane>())
 
 `AddHostedService` bỏ qua lần đăng ký thứ hai của cùng một kiểu, nên phải đăng ký bằng tay. Đây là lỗi âm thầm dễ gặp.
 
-**Đánh đổi.** Thêm một topic và một luồng. Hai sự kiện ở hai làn không còn thứ tự với nhau. Muốn xử lý nhanh hơn thì tăng partition và số server; một consumer vẫn làm từng message một.
+**Đánh đổi.** Mỗi làn thêm một luồng và một kết nối Kafka. Hai sự kiện ở hai làn không còn thứ tự với nhau. Muốn xử lý nhanh hơn thì tăng partition và số server; một consumer vẫn làm từng message một.
 
 ---
 
@@ -688,7 +698,7 @@ public async Task<IReadOnlyList<ArticleRow>> GetPublishedAsync(int? beforeId, in
 
 **Vì sao vẫn cần hạn 30 giây khi đã xóa chủ động?** Có một khe hở: người A đọc database, người B sửa bài và xóa cache, rồi A mới ghi bản cũ vào cache. Hạn ngắn giới hạn thiệt hại ở 30 giây.
 
-**Đánh đổi.** Số bình luận và cảm xúc trên bảng tin có thể trễ tối đa 30 giây. Chỉ trang đầu được cache, vì gần như ai cũng đọc nó.
+**Đánh đổi.** Số bình luận và cảm xúc trên bảng tin có thể trễ tối đa 30 giây. Chỉ sửa, xóa hoặc duyệt **bài viết** mới xóa cache; nếu mỗi bình luận cũng xóa thì lúc đông người cache gần như không được dùng. Chỉ trang đầu được cache, vì gần như ai cũng đọc nó.
 
 ---
 
@@ -974,6 +984,116 @@ Thử 20 request cùng lúc trên MySQL: tất cả trả 200, database có đú
 - Đổi token chưa hết hạn được phép, nên mỗi phiên có thể có vài access token cùng sống.
 
 **Keyword:** single-flight, race condition, unique constraint, upsert, optimistic UI, reconciliation
+
+---
+
+<a id="bài-18"></a>
+## Bài 18. Tối ưu: đo trước, rồi bỏ việc làm lại
+
+**Vấn đề.** Năm chỗ chậm có chung một gốc: hệ thống **làm lại một việc đã làm**, hoặc làm nhiều hơn mức cần.
+
+| Chỗ chậm | Việc thừa |
+|---|---|
+| Gửi email | Mỗi email mở một kết nối SMTP và xin một token OAuth |
+| Ảnh | Mỗi lần tải trang tạo một link mới, nên trình duyệt tải lại ảnh cũ |
+| Chat | Mỗi tin hoặc tín hiệu "đang gõ" nạp cả 250 thành viên |
+| Hồ sơ, bình luận | Trả mọi bài viết; `limit=1000000` cũng được chấp nhận |
+| Bảng tin | Mỗi bình luận xóa cache |
+
+**Suy nghĩ.** Đo trước khi sửa, vì trực giác về hiệu năng hay sai. Đo xong thì sửa chỗ người dùng phải chờ lâu nhất trước.
+
+**Kết quả đo** (trên máy dev, chỉ để so sánh trước và sau):
+
+| Phép đo | Trước | Sau |
+|---|---|---|
+| Bài mới phải chờ, khi đang gửi 100 email qua máy chủ thư hỏng | 53,8 giây | khoảng 1 giây |
+| Gửi 100 email, 5 luồng (máy chủ giả lập, mỗi lượt trả lời 50 ms) | 15,7 giây, 100 kết nối, 100 token | 6,6 giây, 5 kết nối, 1 token |
+| "Đang gõ" trong nhóm 250 người | 23,2 ms | 7,3 ms |
+| Gửi tin trong nhóm 250 người | 21,7 ms | 17,2 ms |
+
+### Bước 1: tách làn trước, tăng tốc sau
+
+Email nhanh hơn vẫn có ngày máy chủ thư bị treo. Vì vậy việc đầu tiên là **không cho email chặn việc khác**. `NotifyFollowers` cũ làm hai việc có tốc độ khác nhau, giờ thành hai handler:
+
+```csharp
+await notifications.SendAsync(integrationEvent.FollowerIds, NotificationType.ArticlePublished, ...);
+// If this fails the slice is repeated: people who got the notice are skipped, and every mail has its own claim.
+await publisher.PublishAsync(new EmailFollowersIntegrationEvent(articleId, integrationEvent.FollowerIds), ...);
+```
+
+Có bốn làn, xem [bài 9](#bài-9). Email tài khoản và email hàng loạt cũng tách nhau: người quên mật khẩu không nên chờ sau 1.000 email thông báo.
+
+### Bước 2: Object Pool cho kết nối SMTP
+
+Bắt tay TCP, TLS và đăng nhập tốn nhiều lượt đi về hơn chính lá thư. **Sau** ([MailAdapter.cs](../../SocialBackEnd/Infrastructure/Notifications/email/MailAdapter.cs)):
+
+```csharp
+var smtpClient = await TakeIdleAsync(cancellationToken) ?? await ConnectAsync(cancellationToken);
+try
+{
+    await smtpClient.SendAsync(mimeMessage, cancellationToken);
+}
+catch
+{
+    // Unknown state; the next mail gets a fresh connection.
+    smtpClient.Dispose();
+    throw;
+}
+
+_idle.Add((smtpClient, DateTime.UtcNow));
+```
+
+Kết nối cũ có thể đã bị máy chủ đóng. Có hai cách phát hiện:
+
+- Cứ gửi, lỗi thì gửi lại: có thể thành **hai email**, vì không biết lá đầu đã đi chưa.
+- Hỏi bằng lệnh `NOOP` trước khi gửi: tốn thêm một lượt, nhưng không bao giờ gửi trùng. Mình chọn cách này.
+
+Token cũng được giữ tới một phút trước khi hết hạn ([OAuth2AccessTokenProvider.cs](../../SocialBackEnd/Infrastructure/Notifications/email/OAuth2AccessTokenProvider.cs)). `SemaphoreSlim` bảo đảm năm kết nối cùng mở chỉ xin một token, đúng ý tưởng single-flight của [bài 17](#bài-17).
+
+### Bước 3: link ảnh giống nhau trong nửa giờ
+
+Trình duyệt nhận ra ảnh cũ bằng URL. Link ký chứa giờ ký, nên mỗi giây là một URL khác. Cách sửa là **làm tròn giờ ký** xuống đầu nửa giờ ([MinioFileStorageAdapter.cs](../../SocialBackEnd/Infrastructure/Minio/MinioFileStorageAdapter.cs)):
+
+```csharp
+.WithExpiry(expiryInSeconds + LinkChangeSeconds)
+.WithRequestDate(DateTimeOffset.FromUnixTimeSeconds(now - now % LinkChangeSeconds).UtcDateTime)
+.WithHeaders(new Dictionary<string, string> { ["response-cache-control"] = $"private, max-age={LinkChangeSeconds}, immutable" });
+```
+
+Vì sao không lưu link vào Redis? Cùng đầu vào thì chữ ký giống nhau, nên mọi server tự tính ra **cùng một link** mà không cần hỏi nhau. Tính lại được thì không cần lưu.
+
+### Bước 4: chỉ nạp thứ sẽ dùng
+
+Quyền vào phòng chỉ cần biết **người gửi** có phải thành viên không. `RequireAsync` giờ nạp đúng một thành viên; danh sách người nhận là một câu truy vấn chỉ lấy id. Use case nào thật sự sửa danh sách thì gọi `RequireWithMembersAsync` ([ChatAccessPolicy.cs](../../SocialBackEnd/Application/Features/Chat/ChatAccessPolicy.cs)).
+
+Cẩn thận với EF: đoạn này trông như chỉ lấy hai cột, nhưng thật ra nạp cả entity, vì `ToDictionaryAsync` chọn cột **sau** khi dữ liệu về tới server. Phải có `Select` trước:
+
+```csharp
+.Select(x => new { x.UserId, x.NickName })
+.ToDictionaryAsync(x => x.UserId, x => x.NickName!, cancellationToken);
+```
+
+Giới hạn số dòng nằm ở một nơi, `Paganation.ToRange()`: tối đa 100, trang âm hoặc quá lớn được sửa lại.
+
+### Bước 5: sửa lỗi lệch 7 tiếng ở gốc
+
+MySQL trả `DateTime` mà không ghi đó là UTC. JSON vì thế thiếu chữ `Z`, và trình duyệt ở Việt Nam hiểu nhầm là giờ địa phương. Trước đây vài nơi đã tự vá bằng `SpecifyKind`, nơi nào quên thì sai. Giờ một dòng trong [AppDbContext.cs](../../SocialBackEnd/Infrastructure/Persistence/AppDbContext.cs) áp dụng cho mọi cột:
+
+```csharp
+configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+```
+
+Cùng một lỗi phải vá ở nhiều nơi thì chỗ sửa đúng thường nằm thấp hơn, ở điểm chung mà mọi nơi đi qua.
+
+**Đánh đổi.**
+
+- Bốn làn là bốn consumer cho mỗi server: thêm luồng và kết nối Kafka.
+- Kết nối rảnh vẫn chiếm chỗ tới lần gửi sau. Kết nối rảnh quá một phút sẽ bị thay.
+- Link ảnh sống 60 đến 90 phút thay vì đúng 60. Ai có link thì xem được lâu hơn một chút.
+- Hồ sơ chỉ liệt kê 20 bài mới nhất và 300 ký tự đầu mỗi bài. Tổng số bài vẫn đúng.
+- Số bình luận trên bảng tin có thể trễ tới 30 giây.
+
+**Keyword:** object pool, connection reuse, bulkhead, over-fetching, projection, deterministic URL, `Cache-Control: immutable`, value converter
 
 ---
 

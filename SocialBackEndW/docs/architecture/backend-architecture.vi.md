@@ -120,28 +120,33 @@ sequenceDiagram
 flowchart LR
     H[Handler] -->|cùng transaction| O[(Bảng outbox)]
     O -->|OutboxRelayWorker<br/>mỗi giây| T{Loại sự kiện}
-    T -->|nhanh| F[[notification, domain,<br/>comment, chat]]
+    T -->|nhanh| F[[domain, comment, chat]]
     T -->|chậm| G[[socialtech.background]]
+    T -->|email tài khoản| N[[socialtech.notifications]]
+    T -->|email hàng loạt| M[[socialtech.mass-email]]
     F --> CF[Consumer làn Fast]
     G --> CB[Consumer làn Background]
-    CF & CB --> E[IIntegrationEventHandler]
-    CF & CB -->|hỏng 3 lần| D[[dead-letter]]
+    N --> CN[Consumer làn AccountEmail]
+    M --> CM[Consumer làn MassEmail]
+    CF & CB & CN & CM --> E[IIntegrationEventHandler]
+    CF & CB & CN & CM -->|hỏng 3 lần| D[[dead-letter]]
 ```
 
 | Sự kiện | Phát khi | Ai xử lý | Làn |
 |---|---|---|---|
-| `WelcomeEmailRequested` | Tạo tài khoản | `SendAccountEmails.cs` | Fast |
-| `ForgetPasswordEmailRequested` | Quên mật khẩu (gửi thẳng, **không** qua outbox vì chứa link bí mật) | `SendAccountEmails.cs` | Fast |
+| `WelcomeEmailRequested` | Tạo tài khoản | `SendAccountEmails.cs` | AccountEmail |
+| `ForgetPasswordEmailRequested` | Quên mật khẩu (gửi thẳng, **không** qua outbox vì chứa link bí mật) | `SendAccountEmails.cs` | AccountEmail |
 | `ArticleSubmitted` | Đăng hoặc sửa bài | `ReviewArticle` | Background |
 | `ArticleCreated` | Bài được duyệt lần đầu | `SplitFollowers` | Fast |
 | `NotifyFollowers` | Mỗi 100 người theo dõi (gửi thẳng) | `NotifyFollowers` | Background |
+| `EmailFollowers` | Sau khi 100 người đó có thông báo trong app (gửi thẳng) | `EmailFollowers` | MassEmail |
 | `CommentSubmitted` | Viết hoặc sửa bình luận | `ReviewComment` | Background |
 | `CommentCreated` | Bình luận mới được duyệt | `AnnounceComment` | Fast |
 | `ProfileImageUploaded` | Đổi ảnh đại diện | `CheckProfileImage` | Background |
 | `ChatImagesSent` | Gửi tin có ảnh (ghi outbox **trước** khi ghi tin vào Cassandra) | `CheckChatImages` | Background |
 | `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdatePreviewAndSearch` | Fast |
 
-Tên trong bảng bỏ hậu tố `IntegrationEvent`.
+Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
 
 **Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Hiện chưa có công cụ tự phát lại dead-letter: người vận hành phải theo dõi topic này.
 
@@ -178,7 +183,7 @@ Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 - Theo dõi bằng `PublicId`: `POST /api/User/follow/{publicId}` và `unfollow/{publicId}`. Id số không bao giờ ra khỏi backend. Hai người theo dõi nhau thì chat 1-1 được.
 - Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
 - Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
-- Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả.
+- Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả. Nó liệt kê 20 bài mới nhất, 300 ký tự đầu mỗi bài; `postCounts` là tổng số.
 - Ảnh đại diện mới chỉ thay ảnh cũ sau khi quét virus xong. Ảnh nhiễm bị xóa và người dùng nhận thông báo.
 
 ### 5.3 Bài viết, kiểm duyệt và bảng tin
@@ -195,6 +200,7 @@ sequenceDiagram
     participant G as Gemini
     participant S as SplitFollowers
     participant N as NotifyFollowers
+    participant E as EmailFollowers
     U->>H: nội dung và ảnh
     H->>H: tải ảnh lên MinIO
     H->>DB: bài PendingReview và ArticleSubmitted
@@ -205,7 +211,9 @@ sequenceDiagram
     R->>DB: Published và ArticleCreated, nếu bài chưa bị sửa
     DB-->>S: qua outbox và Kafka
     S-->>N: mỗi message 100 người
-    N->>N: thông báo và email, bỏ qua người đã nhận
+    N->>N: thông báo trong app, bỏ qua người đã nhận
+    N-->>E: cùng 100 người, qua làn MassEmail
+    E->>E: gửi email, bỏ qua người đã nhận
 ```
 
 **Đường đọc tách riêng.** `GetNews` không dùng entity mà dùng `IArticleReadStore`, trả về đúng các cột cần hiện:
@@ -218,6 +226,7 @@ flowchart LR
 ```
 
 - Trang sau gọi với `before=<id bài cuối>`; `page=2` trả lỗi 400.
+- Sửa, xóa hoặc duyệt bài thì xóa cache. Bình luận thì không, nên số bình luận có thể trễ tới 30 giây.
 - Cache chỉ chứa phần chung. Quyền sửa và bài đang chờ duyệt được tính riêng cho người xem.
 - Cảm xúc: `PUT /api/Article/reaction/{id}` với `{"reaction":"Like"}`, hoặc `null` để bỏ. Mỗi người một cảm xúc trên mỗi bài, do unique index giữ. Tổng số trên bảng tin có thể trễ tới 30 giây vì nằm trong cache; cảm xúc của chính người xem thì luôn mới.
 - `Moderation:Enabled=false` tắt kiểm duyệt, dùng cho máy không có khóa Gemini.
@@ -232,6 +241,7 @@ Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết đị
 
 - Danh sách trả về cả bình luận lẫn trả lời, mới nhất trước; `replyToName` cho biết đang trả lời ai. Nhờ vậy số đếm khớp với danh sách.
 - Bài bị khóa thì không ai bình luận được, trả lỗi 403.
+- Mỗi trang tối đa 100 dòng, giống mọi danh sách dùng `Paganation`.
 
 ### 5.5 Thông báo
 
@@ -259,6 +269,7 @@ flowchart LR
 - Người nhận thấy tin ngay sau khi Cassandra ghi xong. Preview và tìm kiếm cập nhật sau.
 - Chat **không** dùng outbox, vì tin nhắn ở Cassandra không chung transaction với MySQL. Server chết đột ngột có thể làm thiếu vài preview, nhưng không mất tin nhắn đã ghi.
 - Ảnh được quét virus ở nền. Tin đến ngay, còn ảnh hiện "Đang kiểm tra" cho tới khi `CheckChatImages` gửi `chat.message.updated`.
+- `RequireAsync` chỉ nạp người đang thao tác, danh sách người nhận là truy vấn riêng chỉ lấy id. Chỉ use case sửa hoặc liệt kê thành viên mới gọi `RequireWithMembersAsync`.
 - `ChatMessageDelivery` dùng chung cho tin của người dùng và nhật ký cuộc gọi.
 
 ### 5.7 Gọi thoại và video
@@ -287,6 +298,7 @@ flowchart LR
 
 Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanner.cs), [Infrastructure/ClamAv](../../SocialBackEnd/Infrastructure/ClamAv/). Lý do và đánh đổi: [bài 16](../discussion/refactor-design-patterns.vi.md#bài-16)
 
+- Link ảnh giữ nguyên trong nửa giờ trên mọi server để trình duyệt cache được, và sống 60 đến 90 phút.
 - Mọi tệp được lưu ở trạng thái ẩn, quét ở làn Background, rồi mới hiện cho người khác.
 - Máy quét không trả lời rõ ràng thì tệp **tiếp tục bị ẩn**. Sau 3 lần thử, sự kiện vào dead-letter.
 - `VirusScan:Enabled=false` coi mọi tệp là sạch, chỉ dùng cho máy dev không chạy ClamAV.
@@ -312,7 +324,9 @@ Phần này mới được kiểm chứng bằng test với Redis thật, chưa 
 | Dấu hiệu | Việc nên làm |
 |---|---|
 | Log báo use case quá 500 ms | Xem câu truy vấn của đúng use case đó trước |
-| Làn Background tồn đọng ngày càng nhiều | Tăng partition và số server |
+| Làn Background hoặc MassEmail tồn đọng ngày càng nhiều | Tăng partition và số server |
+| Elasticsearch hay ngừng chạy và thông báo bình luận đến chậm | Tách việc cập nhật tìm kiếm chat khỏi làn Fast |
+| Tác giả có nhiều hơn 20 bài và cần xem bài cũ trong hồ sơ | Thêm phân trang bài viết cho hồ sơ |
 | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key Redis |
 | MySQL quá tải vì đọc | Thêm read replica cho `IArticleReadStore` |
 | Hai nhóm cùng sửa một project và cản nhau | Tách project theo chức năng |
