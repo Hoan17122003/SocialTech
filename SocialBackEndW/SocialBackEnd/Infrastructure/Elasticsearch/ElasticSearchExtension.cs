@@ -24,6 +24,8 @@ public static class ElasticSearchExtension
 
         var connectionSettings = new ConnectionSettings(uri)
             .DefaultIndex(defaultIndex)
+            // Also limits the client's own first check of the server, which would otherwise wait 60 seconds.
+            .RequestTimeout(TimeSpan.FromSeconds(5))
             .DefaultMappingFor<ChatMessageElasitcsearch>(m => m
                 .IndexName(defaultIndex)
                 .IdProperty(p => p.Id)// ID của document sẽ lấy từ property Id

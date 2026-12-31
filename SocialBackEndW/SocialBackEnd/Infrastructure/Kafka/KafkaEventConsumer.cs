@@ -3,6 +3,7 @@ using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using Microsoft.Extensions.Options;
 using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Chat.EventHandlers;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Events;
 
@@ -221,15 +222,19 @@ public sealed class KafkaEventConsumer : BackgroundService
         consumer.Close();
     }
 
-    /// <summary>The topics each lane reads. Every topic belongs to exactly one lane.</summary>
+    /// <summary>The topics each lane reads. Only chat messages go to two lanes; <see cref="Handles"/> splits their handlers.</summary>
     public static string[] TopicsOf(KafkaLane lane, KafkaTopicOptions topics) => lane switch
     {
         KafkaLane.Fast => [topics.DomainEvents, topics.CommentCreate, topics.ChatMessageSent],
         KafkaLane.Background => [topics.Background],
         KafkaLane.AccountEmail => [topics.Notification],
         KafkaLane.MassEmail => [topics.MassEmail],
+        KafkaLane.ChatSearch => [topics.ChatMessageSent],
         _ => throw new ArgumentOutOfRangeException(nameof(lane))
     };
+
+    /// <summary>Every handler runs in exactly one of the lanes that read its event.</summary>
+    public static bool Handles(KafkaLane lane, Type handler) => (lane == KafkaLane.ChatSearch) == (handler == typeof(IndexChatMessage));
 
     // Account mail shares the group of the fast lane, which read this topic before: a new group would start at the
     // oldest record and send every stored welcome and password mail again.
@@ -237,6 +242,8 @@ public sealed class KafkaEventConsumer : BackgroundService
     {
         KafkaLane.Background => $"{baseGroup}-background",
         KafkaLane.MassEmail => $"{baseGroup}-mass-email",
+        // Its first start reads every stored chat message; the index ignores what it already has.
+        KafkaLane.ChatSearch => $"{baseGroup}-chat-search",
         _ => baseGroup
     };
 
@@ -302,7 +309,8 @@ public sealed class KafkaEventConsumer : BackgroundService
     {
         // Tạo scope mới cho mỗi message để lấy dependency scoped đúng vòng đời.
         using var scope = _serviceScopeFactory.CreateScope();
-        var handlers = scope.ServiceProvider.GetKeyedServices<IIntegrationEventHandler>(envelope.EventType).ToList();
+        var handlers = scope.ServiceProvider.GetKeyedServices<IIntegrationEventHandler>(envelope.EventType)
+            .Where(handler => Handles(_lane, handler.GetType())).ToList();
         if (handlers.Count == 0) _logger.LogWarning("Unsupported Kafka event type: {EventType}", envelope.EventType);
         foreach (var handler in handlers) await handler.HandleAsync(envelope.Payload, cancellationToken);
     }
@@ -311,11 +319,13 @@ public sealed class KafkaEventConsumer : BackgroundService
 /// <summary>
 /// Bulkhead: slow and fast events have separate consumers. In one queue, a content check of 15 seconds would hold back
 /// every comment and chat preview behind it. A password mail waits for neither those nor the mails to all followers.
+/// A search server that hangs delays only the search index.
 /// </summary>
 public enum KafkaLane
 {
     Fast,
     Background,
     AccountEmail,
-    MassEmail
+    MassEmail,
+    ChatSearch
 }

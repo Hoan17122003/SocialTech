@@ -5,6 +5,11 @@ using Microsoft.Extensions.Options;
 using MimeKit;
 using Minio;
 using NSubstitute;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Articles.EventHandlers;
+using SocialBackEnd.Application.Features.Chat.EventHandlers;
+using SocialBackEnd.Application.Features.Comments.EventHandlers;
+using SocialBackEnd.Application.Features.Users.EventHandlers;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Common.Events;
@@ -109,19 +114,24 @@ public sealed class MailAndLinkTests : IDisposable
         Assert.NotEqual(first, await Server().GetPresignedUrlAsync("b.jpg"));
     }
 
-    /// <summary>A topic without a lane would never be read; one in two lanes would be handled twice.</summary>
+    /// <summary>A handler without a lane would never run; one in two lanes would run twice.</summary>
     [Fact]
-    public void Every_event_has_one_lane()
+    public void Every_handler_has_one_lane()
     {
         var topics = new KafkaTopicOptions();
-        KafkaLane LaneOf(string eventType) => Enum.GetValues<KafkaLane>()
-            .Single(lane => KafkaEventConsumer.TopicsOf(lane, topics).Contains(KafkaEventPublisher.TopicOf(eventType, topics)));
+        KafkaLane LaneOf(Type handler) => Enum.GetValues<KafkaLane>().Single(lane => KafkaEventConsumer.Handles(lane, handler)
+            && KafkaEventConsumer.TopicsOf(lane, topics).Contains(KafkaEventPublisher.TopicOf(handler.BaseType!.GetGenericArguments()[0].Name, topics)));
 
-        foreach (var type in typeof(EmailFollowersIntegrationEvent).Assembly.GetTypes().Where(x => x.Name.EndsWith("IntegrationEvent"))) LaneOf(type.Name);
-        Assert.Equal(KafkaLane.MassEmail, LaneOf(nameof(EmailFollowersIntegrationEvent)));
-        Assert.Equal(KafkaLane.AccountEmail, LaneOf(nameof(ForgetPasswordEmailRequestedIntegrationEvent)));
-        Assert.Equal(KafkaLane.Background, LaneOf(nameof(ArticleSubmittedIntegrationEvent)));
-        Assert.Equal(KafkaLane.Fast, LaneOf(nameof(CommentCreatedIntegrationEvent)));
+        var handlers = typeof(EmailFollowers).Assembly.GetTypes()
+            .Where(x => x.BaseType is { IsGenericType: true } parent && parent.GetGenericTypeDefinition() == typeof(IntegrationEventHandler<>)).ToList();
+        Assert.NotEmpty(handlers);
+        handlers.ForEach(handler => LaneOf(handler));
+        Assert.Equal(KafkaLane.MassEmail, LaneOf(typeof(EmailFollowers)));
+        Assert.Equal(KafkaLane.AccountEmail, LaneOf(typeof(SendPasswordResetEmail)));
+        Assert.Equal(KafkaLane.Background, LaneOf(typeof(ReviewArticle)));
+        Assert.Equal(KafkaLane.Fast, LaneOf(typeof(AnnounceComment)));
+        Assert.Equal(KafkaLane.Fast, LaneOf(typeof(UpdateInboxPreview)));
+        Assert.Equal(KafkaLane.ChatSearch, LaneOf(typeof(IndexChatMessage)));
     }
 
     private sealed class TokenHandler(int lifetimeSeconds) : HttpMessageHandler

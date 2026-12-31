@@ -131,7 +131,27 @@ public sealed class ChatInfrastructureTests
         await publisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
     }
 
-    private static (KafkaEventConsumer Consumer, IApplicationEventPublisher Publisher, IChatConversationRepository Conversations) CreateConsumer(int failures)
+    /// <summary>A search server that fails holds back only its own lane; the fast lane does not even call it.</summary>
+    [Fact]
+    public async Task Search_has_its_own_lane()
+    {
+        var search = Substitute.For<IChatSearchIndex>();
+        search.IndexAsync(default!, default, default).ReturnsForAnyArgs(Task.FromException(new TimeoutException()));
+
+        var (fast, fastPublisher, previews) = CreateConsumer(failures: 0, search: search);
+        Assert.Equal(1, await fast.ProcessAsync(ChatRecord(), default));
+        Assert.Single(previews.ReceivedCalls());
+        Assert.Empty(search.ReceivedCalls());
+        Assert.Empty(fastPublisher.ReceivedCalls());
+
+        var (slow, slowPublisher, untouched) = CreateConsumer(failures: 0, KafkaLane.ChatSearch, search);
+        Assert.Equal(3, await slow.ProcessAsync(ChatRecord(), default));
+        Assert.Empty(untouched.ReceivedCalls());
+        await slowPublisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
+    }
+
+    private static (KafkaEventConsumer Consumer, IApplicationEventPublisher Publisher, IChatConversationRepository Conversations) CreateConsumer(
+        int failures, KafkaLane lane = KafkaLane.Fast, IChatSearchIndex? search = null)
     {
         var conversations = Substitute.For<IChatConversationRepository>();
         conversations.UpdateLastMessageIfNewerAsync(default, default!, default, default, default)
@@ -140,11 +160,11 @@ public sealed class ChatInfrastructureTests
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton(conversations)
-            .AddSingleton(Substitute.For<IChatSearchIndex>())
+            .AddSingleton(search ?? Substitute.For<IChatSearchIndex>())
             .AddUseCases(typeof(Program).Assembly)
             .BuildServiceProvider();
         var consumer = new KafkaEventConsumer(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new KafkaOptions()),
-            publisher, NullLogger<KafkaEventConsumer>.Instance) { RetryDelay = TimeSpan.Zero };
+            publisher, NullLogger<KafkaEventConsumer>.Instance, lane) { RetryDelay = TimeSpan.Zero };
         return (consumer, publisher, conversations);
     }
 

@@ -47,7 +47,8 @@ public sealed class ChatMessageSideEffectWorker : BackgroundService
                 if (!await TryPublishAsync(message, stoppingToken))
                 {
                     using var scope = _serviceScopeFactory.CreateScope();
-                    await scope.ServiceProvider.GetRequiredService<UpdatePreviewAndSearch>().HandleAsync(message, stoppingToken);
+                    await scope.ServiceProvider.GetRequiredService<UpdateInboxPreview>().HandleAsync(message, stoppingToken);
+                    await scope.ServiceProvider.GetRequiredService<IndexChatMessage>().HandleAsync(message, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -13,7 +13,6 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
     // v1 declared a date format that rejected every document, so it cannot be reused.
     private const string IndexName = "socialtech-messages-v2";
     private const string Analyzer = "chat_text";
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
     private readonly IElasticClient _client;
     private volatile bool _indexReady;
@@ -26,7 +25,7 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
         if (messages.Count == 0) return;
         await EnsureIndexAsync(cancellationToken);
 
-        var bulk = new BulkDescriptor(IndexName).RequestConfiguration(r => r.RequestTimeout(RequestTimeout));
+        var bulk = new BulkDescriptor(IndexName);
         if (waitUntilSearchable) bulk.Refresh(Refresh.True);
         foreach (var message in messages)
         {
@@ -50,7 +49,6 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
         await EnsureIndexAsync(cancellationToken);
         var response = await _client.SearchAsync<ChatMessageElasitcsearch>(s => s
             .Index(IndexName)
-            .RequestConfiguration(r => r.RequestTimeout(RequestTimeout))
             .TrackTotalHits()
             .Size(take)
             .Sort(x => x.Descending(f => f.CreatedAt))
@@ -96,7 +94,6 @@ public sealed class ElasticsearchChatSearchIndex : IChatSearchIndex
         if (_indexReady) return;
 
         var response = await _client.Indices.CreateAsync(IndexName, x => x
-            .RequestConfiguration(r => r.RequestTimeout(RequestTimeout))
             .Settings(s => s.Analysis(a => a.Analyzers(z => z.Custom(Analyzer, c => c
                 .Tokenizer("standard")
                 .Filters("lowercase", "asciifolding")))))
