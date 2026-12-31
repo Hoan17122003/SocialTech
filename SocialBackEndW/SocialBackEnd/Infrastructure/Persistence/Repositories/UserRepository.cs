@@ -11,6 +11,10 @@ namespace SocialBackEnd.Infrastructure.Persistence.Repositories;
 
 public sealed class UserRepository : RepositoryBase<User>, IUserRepository
 {
+    // The profile page lists "recent articles" and shows three lines of each.
+    private const int RecentPosts = 20;
+    private const int PreviewLength = 300;
+
     public UserRepository(AppDbContext dbContext) : base(dbContext)
     {
     }
@@ -31,9 +35,9 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
     }
 
     /// <inheritdoc />
-    public Task<ProfileModelView?> GetProfileAsync(Guid publicId, int viewerId, CancellationToken cancellationToken = default)
+    public async Task<ProfileModelView?> GetProfileAsync(Guid publicId, int viewerId, CancellationToken cancellationToken = default)
     {
-        return DbContext.Users
+        var profile = await DbContext.Users
             .AsNoTracking()
             .Where(x => x.PublicId == publicId)
             .Select(x => new ProfileModelView
@@ -45,25 +49,31 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
                 IsPrivateAccount = x.IsPrivateAccount,
                 FollowersCount = x.Followers.Count,
                 FollowingsCount = x.Followings.Count,
-                RecentPosts = x.AuthoredPosts
-                    .Where(post => post.Status == PostStatus.Published || post.Status == PostStatus.Locked || post.AuthorId == viewerId)
-                    .OrderByDescending(post => post.PublishedAtUtc ?? post.CreatedAtUtc)
-                    .Select(post => new PostModelView(
-                        post.Id,
-                        post.Title,
-                        post.Attachments
-                            .OrderBy(attachment => attachment.Id)
-                            .Select(attachment => attachment.FilePath)
-                            .ToList(),
-                        post.Body ?? string.Empty,
-                        post.UpdatedAtUtc ?? post.CreatedAtUtc
-                    ))
-                    .ToList(),
                 IsPermissionEdit = false,
                 IsFollowing = x.Followers.Any(follow => follow.FollowerId == viewerId),
                 IsFollower = x.Followings.Any(follow => follow.FollowingId == viewerId)
             })
             .FirstOrDefaultAsync(cancellationToken);
+        if (profile is null) return null;
+
+        // A second query, because "the newest 20 per user" inside the first one needs SQL that not every database has.
+        var posts = DbContext.Posts.Where(post => post.AuthorId == profile.Id
+            && (post.Status == PostStatus.Published || post.Status == PostStatus.Locked || post.AuthorId == viewerId));
+        profile.PostCounts = await posts.CountAsync(cancellationToken);
+        profile.RecentPosts = await posts
+            .OrderByDescending(post => post.PublishedAtUtc ?? post.CreatedAtUtc)
+            .Take(RecentPosts)
+            .Select(post => new PostModelView(
+                post.Id,
+                post.Title,
+                post.Attachments
+                    .OrderBy(attachment => attachment.Id)
+                    .Select(attachment => attachment.FilePath)
+                    .ToList(),
+                (post.Body ?? string.Empty).Substring(0, PreviewLength),
+                post.UpdatedAtUtc ?? post.CreatedAtUtc))
+            .ToListAsync(cancellationToken);
+        return profile;
     }
 
     public Task<List<DetailUserFollow>> GetDetailUserFollowAsync(
@@ -71,15 +81,14 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
         Paganation paganation,
         CancellationToken cancellationToken = default)
     {
-        var page = paganation.Page <= 0 ? 1 : paganation.Page;
-        var limit = paganation.Limit <= 0 ? 10 : paganation.Limit;
+        var (skip, take) = paganation.ToRange();
 
         return DbContext.Set<UserFollow>()
             .AsNoTracking()
             .Where(x => x.FollowingId == userId)
             .OrderByDescending(x => x.CreatedAtUtc)
-            .Skip((page - 1) * limit)
-            .Take(limit)
+            .Skip(skip)
+            .Take(take)
             .Select(x => new DetailUserFollow(
                 x.Follower.PublicId,
                 x.Follower.ProfileImageUrl ?? string.Empty,

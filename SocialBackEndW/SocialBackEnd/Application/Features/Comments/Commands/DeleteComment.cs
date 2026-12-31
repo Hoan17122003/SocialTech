@@ -12,7 +12,6 @@ public sealed class DeleteCommentHandler(
     ICommentRepository comments,
     IAttachmentRepository attachments,
     IEntityMediaStorageService media,
-    IArticleFeedCache feedCache,
     IUnitOfWork unitOfWork) : ICommandHandler<DeleteCommentCommand, Unit>
 {
     /// <summary>Deletes the user's own comment and its files.</summary>
@@ -31,7 +30,6 @@ public sealed class DeleteCommentHandler(
         comments.Remove(comment);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await media.DeleteFilesAsync(files.Select(x => x.FilePath));
-        await feedCache.InvalidateAsync();
         return default;
     }
 }

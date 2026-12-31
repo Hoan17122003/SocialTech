@@ -19,7 +19,6 @@ public sealed class ReviewComment(
     IContentModerator moderator,
     IEntityMediaStorageService media,
     IEventOutbox outbox,
-    IArticleFeedCache feedCache,
     NotificationSender notifications,
     IUnitOfWork unitOfWork) : IntegrationEventHandler<CommentSubmittedIntegrationEvent>
 {
@@ -60,7 +59,6 @@ public sealed class ReviewComment(
         }, cancellationToken);
         if (!isDecided) return;
 
-        await feedCache.InvalidateAsync();
         await media.DeleteFilesAsync(infected);
         if (!isApproved)
         {

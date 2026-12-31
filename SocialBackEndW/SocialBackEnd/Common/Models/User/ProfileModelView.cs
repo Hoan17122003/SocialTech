@@ -11,6 +11,9 @@ public record ProfileModelView
     public bool IsPrivateAccount { set; get; }
     public int FollowersCount { set; get; }
     public int FollowingsCount { set; get; }
+    /// <summary>All articles the viewer may see; RecentPosts holds only the newest.</summary>
+    public int PostCounts { set; get; }
+
     public List<PostModelView> RecentPosts { set; get; }
     public bool IsPermissionEdit { set; get; }
 

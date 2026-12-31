@@ -265,6 +265,47 @@ public sealed class ContentTests : IDisposable
         Assert.Equal("đổi lén", (await NewsAsync(1))[0].Title);
     }
 
+    /// <summary>With many readers there is always a new comment; clearing the list for each would make the cache useless.</summary>
+    [Fact]
+    public async Task Comments_leave_the_news_cache_alone()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        await NewsAsync(2);
+        var comment = await CommentAsync(id);
+        await _context.DeliverAsync();
+        await _context.SendAsync<DeleteCommentCommand, Unit>(new(2, comment.Id));
+        Assert.Single(_context.Cache.Values);
+
+        await UpdateAsync(id, new RequestUpdateArticle { Content = "đã sửa" });
+        Assert.Empty(_context.Cache.Values);
+    }
+
+    /// <summary>Without the UTC mark browsers show times seven hours early.</summary>
+    [Fact]
+    public async Task Times_are_marked_as_utc()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        await CommentAsync(id);
+        var comments = await _context.AskAsync<GetCommentsQuery, List<CommentOfArticleModelView>>(new(2, id, new Paganation()));
+        Assert.EndsWith("Z\"", JsonSerializer.Serialize((await NewsAsync(2))[0].CreateDate));
+        Assert.EndsWith("Z\"", JsonSerializer.Serialize(comments[0].CreateDate));
+        Assert.Equal(DateTimeKind.Utc, _context.Query(db => db.Posts.Select(x => x.UpdatedAtUtc ?? x.CreatedAtUtc).Single()).Kind);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 10)]
+    [InlineData(3, 20, 40, 20)]
+    [InlineData(1, 1_000_000, 0, 100)]
+    [InlineData(-5, -5, 0, 10)]
+    public void Page_size_is_limited(int page, int limit, int skip, int take)
+        => Assert.Equal((skip, take), new Paganation { Page = page, Limit = limit }.ToRange());
+
+    [Fact]
+    public void Huge_page_number_does_not_overflow()
+        => Assert.True(new Paganation { Page = int.MaxValue, Limit = 100 }.ToRange().Skip > 0);
+
     /// <summary>Foreign keys used to block deleting an article with replies.</summary>
     [Fact]
     public async Task Article_is_deleted_with_its_discussion()

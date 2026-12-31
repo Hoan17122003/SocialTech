@@ -59,14 +59,13 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
     /// <inheritdoc />
     public async Task<IReadOnlyList<CommentRow>> GetCommentsAsync(int articleId, int viewerId, Paganation paganation, CancellationToken cancellationToken = default)
     {
-        var page = Math.Max(paganation.Page, 1);
-        var limit = paganation.Limit < 1 ? 10 : paganation.Limit;
+        var (skip, take) = paganation.ToRange();
         return await db.Comments
             .Where(x => x.PostId == articleId
                         && (x.Status == CommentStatus.Published || x.Status == CommentStatus.Locked || x.AuthorId == viewerId))
             .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
-            .Skip((page - 1) * limit)
-            .Take(limit)
+            .Skip(skip)
+            .Take(take)
             .Select(x => new CommentRow(
                 x.Id, x.AuthorId, x.Author.DisplayName, x.Author.ProfileImageUrl, x.Body, x.CreatedAtUtc,
                 x.Attachments.OrderBy(a => a.Id).Select(a => a.FilePath).ToList(),

@@ -27,7 +27,10 @@ public interface IArticleReadStore
     Task<ArticleAnnouncement?> GetAnnouncementAsync(int articleId, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Forgets cached lists after a change that readers must see.</summary>
+/// <summary>
+/// Forgets cached lists after a change that readers must see. Not for comments and reactions: with many readers they come
+/// so often that the cache would never be used, and their counts may lag by its short lifetime.
+/// </summary>
 public interface IArticleFeedCache
 {
     /// <summary>Never throws: the change is saved already, and the cache expires by itself soon.</summary>

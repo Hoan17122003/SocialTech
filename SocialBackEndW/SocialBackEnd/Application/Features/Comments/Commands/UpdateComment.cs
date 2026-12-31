@@ -13,7 +13,7 @@ namespace SocialBackEnd.Application.Features.Comments.Commands;
 public sealed record UpdateCommentCommand(int UserId, int CommentId, RequestUpdateComment Request);
 
 public sealed class UpdateCommentHandler(
-    ICommentRepository comments, IEventOutbox outbox, IArticleFeedCache feedCache, IUnitOfWork unitOfWork, ArticleMapper mapper)
+    ICommentRepository comments, IEventOutbox outbox, IUnitOfWork unitOfWork, ArticleMapper mapper)
     : ICommandHandler<UpdateCommentCommand, CommentView>
 {
     /// <summary>Changes text or visibility of the user's own comment. Changed text is checked again.</summary>
@@ -37,7 +37,6 @@ public sealed class UpdateCommentHandler(
 
         // One save is already one transaction.
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await feedCache.InvalidateAsync();
         return await mapper.ToViewAsync(comment);
     }
 }

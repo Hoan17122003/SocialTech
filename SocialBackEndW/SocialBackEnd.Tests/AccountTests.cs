@@ -132,6 +132,20 @@ public sealed class AccountTests : IDisposable
         Assert.NotEmpty(await _context.SendAsync<RefreshAccessTokenCommand, string>(new(session.Response.AccessToken, session.RefreshToken)));
     }
 
+    /// <summary>A busy author's profile stays small but shows the full count.</summary>
+    [Fact]
+    public async Task Profile_lists_only_recent_articles()
+    {
+        _context.Query(db =>
+        {
+            db.AddRange(Enumerable.Range(1, 25).Select(x => new Post { AuthorId = 1, Title = $"{x}", Body = new string('a', 1000) }));
+            return db.SaveChanges();
+        });
+        var profile = await _context.AskAsync<GetProfileQuery, ProfileModelView>(new(2, ChatTestContext.PublicId(1)));
+        Assert.Equal((25, 20, 300), (profile.PostCounts, profile.RecentPosts.Count, profile.RecentPosts[0].Body.Length));
+        Assert.Equal(DateTimeKind.Utc, profile.RecentPosts[0].UpdatedAt.Kind);
+    }
+
     /// <summary>A profile page can offer the right button.</summary>
     [Fact]
     public async Task Profile_shows_who_follows_whom()
