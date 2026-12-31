@@ -50,7 +50,7 @@ public sealed class ArticleController : ControllerBase
             await handler.HandleAsync(new GetNewsQuery(User.GetUserId(), before, paganation.Limit), cancellationToken)));
     }
 
-    /// <summary>Followed, own, saved, one author's or found articles; paging as in "news".</summary>
+    /// <summary>Followed, own, saved, one author's, one community's or found articles; paging as in "news".</summary>
     [HttpGet("list/{kind}")]
     public async Task<IActionResult> ListArticles(
         [FromRoute] ArticleListKind kind,
@@ -59,10 +59,11 @@ public sealed class ArticleController : ControllerBase
         [FromQuery] PostStatus? status,
         [FromQuery] Guid? author,
         [FromQuery, StringLength(100)] string? text,
+        [FromQuery] int? community,
         [FromServices] IQueryHandler<ListArticlesQuery, List<ArticleDetailModelView>> handler,
         CancellationToken cancellationToken)
         => Ok(ApiResponse<List<ArticleDetailModelView>>.Ok(
-            await handler.HandleAsync(new ListArticlesQuery(new ArticleFilter(User.GetUserId(), kind, status, author, text), before, limit), cancellationToken)));
+            await handler.HandleAsync(new ListArticlesQuery(new ArticleFilter(User.GetUserId(), kind, status, author, text, community), before, limit), cancellationToken)));
 
     [HttpPut("saved/{articleId:int}")]
     public Task<IActionResult> Save(

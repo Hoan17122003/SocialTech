@@ -99,6 +99,8 @@ public sealed class ContentTestContext : IDisposable
             .AddScoped<IUserFollowRepository, UserFollowRepository>()
             .AddScoped<IUserLoginRepository, IpLoginRepository>()
             .AddScoped<IPostRepository, PostRepository>()
+            .AddScoped<ICommunityRepository, CommunityRepository>()
+            .AddScoped<ICommunityMembershipRepository, CommunityMembershipRepository>()
             .AddScoped<ICommentRepository, CommentRepository>()
             .AddScoped<IAttachmentRepository, AttachmentRepository>()
             .AddScoped<INotificationRepository, NotificationRepository>()

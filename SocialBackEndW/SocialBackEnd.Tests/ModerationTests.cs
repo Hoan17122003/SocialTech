@@ -4,10 +4,12 @@ using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles.Commands;
 using SocialBackEnd.Application.Features.Articles.Queries;
 using SocialBackEnd.Application.Features.Comments.Commands;
+using SocialBackEnd.Application.Features.Comments.Queries;
 using SocialBackEnd.Application.Features.Moderation.Commands;
 using SocialBackEnd.Application.Features.Moderation.Queries;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.Article;
 using SocialBackEnd.Common.DTOs.Comment;
 using SocialBackEnd.Common.Exceptions;
@@ -164,6 +166,37 @@ public sealed class ModerationTests : IDisposable
         await Assert.ThrowsAsync<NotFoundException>(() => ReportAsync(target));
         await _context.SendAsync<DeleteCommentCommand, Unit>(new(2, target.CommentId!.Value));
         Assert.Equal(0, _context.Query(db => db.Comments.Count()));
+    }
+
+    /// <summary>After a rejection by the AI the author may change the comment; not after a person's decision or on a locked article.</summary>
+    [Fact]
+    public async Task Rejected_comment_is_edited_and_sent_again()
+    {
+        var articleId = await CreateAsync();
+        var target = new ReportTarget(null, await CommentAsync(articleId, isApproved: false));
+        async Task<CommentOfArticleModelView> SeenBy(int userId)
+            => (await _context.AskAsync<GetCommentsQuery, List<CommentOfArticleModelView>>(new(userId, articleId, new Paganation()))).Single();
+        Task<CommentView> Edit(string body) => _context.SendAsync<UpdateCommentCommand, CommentView>(new(2, target.CommentId!.Value, new RequestUpdateComment { Body = body }));
+
+        Assert.True((await SeenBy(2)).CanResubmit);
+        await Assert.ThrowsAsync<ValidationException>(() => Edit("hay"));
+        SetArticle(PostStatus.Locked);
+        await Assert.ThrowsAsync<ForbiddenException>(() => Edit("lịch sự"));
+        SetArticle(PostStatus.Published);
+
+        _context.Moderator.ReviewAsync(default!).ReturnsForAnyArgs(new ModerationVerdict(true, "ok"));
+        await Edit("lịch sự");
+        await _context.DeliverAsync();
+        var shown = await SeenBy(3);
+        Assert.Equal(("lịch sự", "Published", false), (shown.Content, shown.Status, shown.CanResubmit));
+        Assert.Equal(1, Told(1, NotificationType.ArticleComment));
+
+        await ReportAsync(target);
+        await DecideAsync(ModerationAction.Remove);
+        Assert.False((await SeenBy(2)).CanResubmit);
+        await Assert.ThrowsAsync<ForbiddenException>(() => Edit("khác"));
+
+        void SetArticle(PostStatus status) => _context.Query(db => { db.Posts.Single().Status = status; return db.SaveChanges(); });
     }
 
     /// <summary>A lock by a moderator can be taken back.</summary>

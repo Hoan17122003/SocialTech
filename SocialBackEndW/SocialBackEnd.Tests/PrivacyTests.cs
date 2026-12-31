@@ -100,6 +100,23 @@ public sealed class PrivacyTests : IDisposable
             _context.Query(db => db.Notifications.ToList()).Select(x => (x.RecipientUserId, x.Type)).Order());
     }
 
+    /// <summary>A removed follower loses access at once and has to ask again; nobody can remove followers of others.</summary>
+    [Fact]
+    public async Task Follower_can_be_removed()
+    {
+        Add(1, "kín");
+        await SetPrivateAsync(1, true);
+        Task<Unit> Remove(int userId, int followerId) => _context.SendAsync<RemoveFollowerCommand, Unit>(new(userId, ChatTestContext.PublicId(followerId)));
+
+        await Remove(3, 2);
+        Assert.Equal(["kín"], await ListAsync(new(2, ArticleListKind.Followed)));
+        await Remove(1, 2);
+        await Remove(1, 2);
+        Assert.Empty(await ListAsync(new(2, ArticleListKind.Followed)));
+        Assert.Equal(["kín"], await ListAsync(new(3, ArticleListKind.Followed)));
+        Assert.Equal(FollowState.Requested, await FollowAsync(2, 1));
+    }
+
     /// <summary>A request can be taken back, and an account that opens has nobody waiting any more.</summary>
     [Fact]
     public async Task Requests_end_when_not_needed()

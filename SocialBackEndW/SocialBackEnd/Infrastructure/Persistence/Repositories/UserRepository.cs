@@ -86,7 +86,7 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
         return DbContext.Set<UserFollow>()
             .AsNoTracking()
             .Where(x => x.FollowingId == userId)
-            .OrderByDescending(x => x.CreatedAtUtc)
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
             .Skip(skip)
             .Take(take)
             .Select(x => new DetailUserFollow(

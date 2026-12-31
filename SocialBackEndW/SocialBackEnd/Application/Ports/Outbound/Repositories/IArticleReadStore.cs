@@ -50,11 +50,12 @@ public interface IArticleFeedCache
 public sealed record ArticleRow(
     int Id, int AuthorId, Guid AuthorPublicId, string AuthorName, string? AuthorAvatarKey,
     string Title, string? Body, PostStatus Status, DateTime PublishedAtUtc,
-    List<string> AttachmentKeys, int CommentCount, int ReactionCount, string? ModerationNote, bool CanAppeal);
+    List<string> AttachmentKeys, int CommentCount, int ReactionCount, string? ModerationNote, bool CanAppeal,
+    int? CommunityId, string? CommunityName);
 
 public sealed record CommentRow(
     int Id, int AuthorId, string AuthorName, string? AuthorAvatarKey, string Body, DateTime CreatedAtUtc, List<string> AttachmentKeys,
-    string? ReplyToName, CommentStatus Status, string? ModerationNote, bool CanAppeal);
+    string? ReplyToName, CommentStatus Status, string? ModerationNote, bool CanAppeal, bool CanResubmit);
 
 public enum ArticleListKind
 {
@@ -65,9 +66,10 @@ public enum ArticleListKind
     Own = 2,
     Saved = 3,
     Author = 4,
-    Search = 5
+    Search = 5,
+    Community = 6
 }
 
-public sealed record ArticleFilter(int ViewerId, ArticleListKind Kind, PostStatus? Status = null, Guid? AuthorPublicId = null, string? Text = null);
+public sealed record ArticleFilter(int ViewerId, ArticleListKind Kind, PostStatus? Status = null, Guid? AuthorPublicId = null, string? Text = null, int? CommunityId = null);
 
 public sealed record ArticleAnnouncement(int AuthorId, NotificationArticleCreate Email);

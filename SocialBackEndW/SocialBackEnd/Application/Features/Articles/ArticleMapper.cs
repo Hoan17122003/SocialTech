@@ -38,7 +38,9 @@ public sealed class ArticleMapper(IEntityMediaStorageService media, IArticleRead
         Status = row.Status.ToString(),
         IsSaved = isSaved,
         ModerationNote = row.AuthorId == viewerId ? row.ModerationNote : null,
-        CanAppeal = row.AuthorId == viewerId && row.CanAppeal
+        CanAppeal = row.AuthorId == viewerId && row.CanAppeal,
+        CommunityId = row.CommunityId,
+        CommunityName = row.CommunityName
     };
 
     public async Task<CommentOfArticleModelView> ToViewAsync(CommentRow row, int viewerId) => new()
@@ -52,7 +54,8 @@ public sealed class ArticleMapper(IEntityMediaStorageService media, IArticleRead
         ReplyToName = row.ReplyToName,
         Status = row.Status.ToString(),
         ModerationNote = row.AuthorId == viewerId ? row.ModerationNote : null,
-        CanAppeal = row.AuthorId == viewerId && row.CanAppeal
+        CanAppeal = row.AuthorId == viewerId && row.CanAppeal,
+        CanResubmit = row.AuthorId == viewerId && row.CanResubmit
     };
 
     /// <summary>Answer to the author right after writing.</summary>

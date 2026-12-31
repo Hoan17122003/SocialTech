@@ -32,15 +32,26 @@ public sealed class CommunityMembershipRepository
             .Select(x => x.UserId)
             .ToListAsync(cancellationToken);
 
-    public Task<List<CommunityMembership>> GetMembersByCommunityAsync(
-        int communityId,
-        CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public Task<CommunityMembership?> FindOwnAsync(int communityId, int userId, CancellationToken cancellationToken = default)
+        => DbContext.CommunityMemberships.FirstOrDefaultAsync(x => x.CommunityId == communityId && x.UserId == userId, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task AddMemberAsync(int communityId, int userId, CancellationToken cancellationToken = default)
     {
-        return DbContext.CommunityMemberships
-            .AsNoTracking()
-            .Include(x => x.User)
-            .Where(x => x.CommunityId == communityId)
-            .OrderBy(x => x.CreatedAtUtc)
-            .ToListAsync(cancellationToken);
+        DbContext.CommunityMemberships.Add(new CommunityMembership { CommunityId = communityId, UserId = userId });
+        try
+        {
+            await DbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            if (!await DbContext.CommunityMemberships.AnyAsync(x => x.CommunityId == communityId && x.UserId == userId, cancellationToken)) throw;
+        }
     }
+
+    /// <inheritdoc />
+    public Task<bool> IsActiveAsync(int communityId, int userId, CancellationToken cancellationToken = default)
+        => DbContext.CommunityMemberships.AnyAsync(
+            x => x.CommunityId == communityId && x.UserId == userId && x.Status == CommunityMemberStatus.Active, cancellationToken);
 }

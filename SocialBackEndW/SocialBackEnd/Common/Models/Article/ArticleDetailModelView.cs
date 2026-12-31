@@ -30,4 +30,7 @@ public record ArticleDetailModelView
 
     /// <summary>The author can still ask a moderator to look at the removal.</summary>
     public bool CanAppeal { get; init; }
+
+    public int? CommunityId { get; init; }
+    public string? CommunityName { get; init; }
 }

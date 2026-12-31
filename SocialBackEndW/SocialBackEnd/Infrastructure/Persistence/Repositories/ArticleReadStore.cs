@@ -22,7 +22,8 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
         x.Reactions.Count,
         x.ModerationNote,
         x.Status == PostStatus.RemovedByModerator
-            && !x.Reports.Any(report => report.Kind == ReportKind.Appeal && report.Status != ReportStatus.Resolved));
+            && !x.Reports.Any(report => report.Kind == ReportKind.Appeal && report.Status != ReportStatus.Resolved),
+        x.CommunityId, x.Community.Name);
 
 
     /// <inheritdoc />
@@ -44,7 +45,7 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
     /// <inheritdoc />
     public async Task<IReadOnlyList<ArticleRow>> ListAsync(ArticleFilter filter, int? beforeId, int take, CancellationToken cancellationToken = default)
     {
-        var (viewerId, _, status, authorPublicId, text) = filter;
+        var (viewerId, _, status, authorPublicId, text, communityId) = filter;
         var visible = db.Posts.VisibleTo(viewerId);
         var articles = filter.Kind switch
         {
@@ -52,6 +53,7 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
             ArticleListKind.Own => visible.Where(x => x.AuthorId == viewerId && (status == null || x.Status == status)),
             ArticleListKind.Saved => visible.Where(x => x.SavedByUsers.Any(saved => saved.UserId == viewerId)),
             ArticleListKind.Author => visible.Where(x => x.Author.PublicId == authorPublicId),
+            ArticleListKind.Community => visible.Published().Where(x => x.CommunityId == communityId),
             // shortcut: reads every article, because no index helps to find text in the middle; move to Elasticsearch when it gets slow.
             ArticleListKind.Search => visible.Published().Where(x => x.Title.Contains(text!) || x.Body!.Contains(text!)),
             _ => throw new ArgumentOutOfRangeException(nameof(filter))
@@ -129,7 +131,8 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
                 x.Status,
                 x.ModerationNote,
                 x.Status == CommentStatus.RemovedByModerator
-                    && !x.Reports.Any(report => report.Kind == ReportKind.Appeal && report.Status != ReportStatus.Resolved)))
+                    && !x.Reports.Any(report => report.Kind == ReportKind.Appeal && report.Status != ReportStatus.Resolved),
+                x.Status == CommentStatus.RemovedByModerator && !x.IsDecidedByModerator))
             .ToListAsync(cancellationToken);
     }
 

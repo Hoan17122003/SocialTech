@@ -19,6 +19,9 @@ public record CommentOfArticleModelView
     public string? ModerationNote { get; init; }
 
     public bool CanAppeal { get; init; }
+
+    /// <summary>Only the automatic check removed it, so the author may change it and send it again.</summary>
+    public bool CanResubmit { get; init; }
 }
 
 public record CommentAuthorModelView

@@ -110,6 +110,15 @@ public sealed class UserController : ControllerBase
         => Ok(ApiResponse<List<DetailUserFollow>>.Ok(
             await handler.HandleAsync(new GetFollowersQuery(User.GetUserId(), request.Paganation), cancellationToken)));
 
+    [Authorize]
+    [HttpDelete("followers/{publicId:guid}")]
+    public async Task<IActionResult> RemoveFollower(
+        [FromRoute] Guid publicId, [FromServices] ICommandHandler<RemoveFollowerCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new RemoveFollowerCommand(User.GetUserId(), publicId), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     /// <summary>People who ask to follow the user's private account.</summary>
     [Authorize]
     [HttpGet("follow-requests")]

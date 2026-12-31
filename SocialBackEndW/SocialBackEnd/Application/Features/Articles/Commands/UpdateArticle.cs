@@ -1,4 +1,5 @@
 using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Communities;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -14,6 +15,7 @@ public sealed record UpdateArticleCommand(int UserId, int ArticleId, RequestUpda
 
 public sealed class UpdateArticleHandler(
     IPostRepository posts,
+    ICommunityMembershipRepository memberships,
     IAttachmentRepository attachments,
     IEntityMediaStorageService media,
     IEventOutbox outbox,
@@ -21,13 +23,14 @@ public sealed class UpdateArticleHandler(
     IUnitOfWork unitOfWork) : ICommandHandler<UpdateArticleCommand, Unit>
 {
     /// <summary>Changes the given fields; missing ones keep their value. Changed content is checked again before others see it.</summary>
-    /// <exception cref="ForbiddenException">The article belongs to someone else or was removed by a moderator.</exception>
+    /// <exception cref="ForbiddenException">The article belongs to someone else or was removed by a moderator, or the user is not in the new community.</exception>
     public async Task<Unit> HandleAsync(UpdateArticleCommand command, CancellationToken cancellationToken = default)
     {
         var request = command.Request;
         var article = await posts.GetWithAttachmentsAsync(command.ArticleId, cancellationToken)
             ?? throw new NotFoundException("Bài viết không tồn tại.");
         article.EnsureAuthor(command.UserId);
+        if (request.CommunityId != article.CommunityId) await memberships.EnsureCanPostAsync(request.CommunityId, command.UserId, cancellationToken);
 
         var (removed, added) = await CompareAttachmentsAsync(article, request.Attachments, cancellationToken);
         var needsReview = article.Edit(request.Title, request.Content, added.Count > 0, request.Status);

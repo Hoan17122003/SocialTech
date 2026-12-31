@@ -1,4 +1,5 @@
 using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Communities;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -13,15 +14,17 @@ namespace SocialBackEnd.Application.Features.Articles.Commands;
 public sealed record CreateArticleCommand(int UserId, RequestCreateArticle Request);
 
 public sealed class CreateArticleHandler(
-    IPostRepository posts, IEntityMediaStorageService media, IEventOutbox outbox, IUnitOfWork unitOfWork) : ICommandHandler<CreateArticleCommand, int>
+    IPostRepository posts, ICommunityMembershipRepository memberships, IEntityMediaStorageService media, IEventOutbox outbox, IUnitOfWork unitOfWork) : ICommandHandler<CreateArticleCommand, int>
 {
     /// <summary>
     /// Stores the article and returns its id. A published one is shown to others after the content check, which runs in
     /// the background because it takes seconds.
     /// </summary>
+    /// <exception cref="ForbiddenException">The user is not a member of the chosen community.</exception>
     public async Task<int> HandleAsync(CreateArticleCommand command, CancellationToken cancellationToken = default)
     {
         var request = command.Request;
+        await memberships.EnsureCanPostAsync(request.ComunityId, command.UserId, cancellationToken);
         var article = new Post
         {
             Title = request.Title,

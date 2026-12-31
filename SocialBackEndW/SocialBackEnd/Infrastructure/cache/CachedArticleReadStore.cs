@@ -12,7 +12,7 @@ namespace SocialBackEnd.Infrastructure.cache;
 public sealed class CachedArticleReadStore(
     IArticleReadStore inner, ICacheInternal cache, ILogger<CachedArticleReadStore> logger) : IArticleReadStore, IArticleFeedCache
 {
-    private const string FirstPageKey = "article-feed:v2:first";
+    private const string FirstPageKey = "article-feed:v3:first";
     private const int CachedRows = 50;
 
     // Short, because a reader who loaded the page just before a change can store it just after the invalidation.
