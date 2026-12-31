@@ -200,6 +200,13 @@ namespace SocialBackEnd.Migrations
                     b.Property<int>("Depth")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsDecidedByModerator")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("ModerationNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
                     b.Property<int?>("ParentCommentId")
                         .HasColumnType("int");
 
@@ -401,7 +408,7 @@ namespace SocialBackEnd.Migrations
                     b.Property<int?>("CommentId")
                         .HasColumnType("int");
 
-                    b.Property<int>("CommunityId")
+                    b.Property<int?>("CommunityId")
                         .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAtUtc")
@@ -410,6 +417,11 @@ namespace SocialBackEnd.Migrations
                     b.Property<string>("Details")
                         .HasMaxLength(2000)
                         .HasColumnType("varchar(2000)");
+
+                    b.Property<int>("Kind")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
 
                     b.Property<int?>("PostId")
                         .HasColumnType("int");
@@ -440,6 +452,8 @@ namespace SocialBackEnd.Migrations
                     b.HasIndex("PostId");
 
                     b.HasIndex("ReporterUserId");
+
+                    b.HasIndex("Status");
 
                     b.HasIndex("CommunityId", "Status", "CreatedAtUtc");
 
@@ -511,6 +525,9 @@ namespace SocialBackEnd.Migrations
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int");
+
+                    b.Property<Guid?>("ActorPublicId")
+                        .HasColumnType("char(36)");
 
                     b.Property<int?>("CommentId")
                         .HasColumnType("int");
@@ -619,11 +636,18 @@ namespace SocialBackEnd.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("IsDecidedByModerator")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<bool>("IsLocked")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("IsPinned")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("ModerationNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
 
                     b.Property<int>("PostType")
                         .HasColumnType("int");
@@ -646,6 +670,8 @@ namespace SocialBackEnd.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PublishedAtUtc");
 
                     b.HasIndex("AuthorId", "CreatedAtUtc");
 
@@ -802,7 +828,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 12, 31, 11, 42, 18, 68, DateTimeKind.Utc).AddTicks(9342),
+                            CreatedAtUtc = new DateTime(2026, 12, 31, 11, 50, 38, 607, DateTimeKind.Utc).AddTicks(8499),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1185,8 +1211,7 @@ namespace SocialBackEnd.Migrations
                     b.HasOne("SocialBackEnd.Domain.Entities.Community", "Community")
                         .WithMany("Reports")
                         .HasForeignKey("CommunityId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SocialBackEnd.Domain.Entities.Post", "Post")
                         .WithMany("Reports")

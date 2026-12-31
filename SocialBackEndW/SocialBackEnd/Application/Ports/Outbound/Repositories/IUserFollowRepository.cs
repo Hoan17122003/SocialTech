@@ -1,3 +1,5 @@
+using SocialBackEnd.Common.Models;
+using SocialBackEnd.Common.DTOs;
 using System;
 using SocialBackEnd.Domain.Entities;
 
@@ -7,6 +9,18 @@ public interface IUserFollowRepository : IRepository<UserFollow>
 {
     Task<bool> FollowAsync(int followerId, int followingId, CancellationToken cancellationToken = default);
     Task<bool> UnfollowAsync(int followerId, int followingId, CancellationToken cancellationToken = default);
+    /// <summary>Asks a private account for permission. Returns false when a request is waiting already.</summary>
+    Task<bool> AddRequestAsync(int requesterId, int targetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Takes a request back or ends it. Runs immediately and returns false when there was none.</summary>
+    Task<bool> RemoveRequestAsync(int requesterId, int targetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns who waits for the user's permission, longest first.</summary>
+    Task<List<DetailUserFollow>> GetRequestersAsync(int userId, Paganation paganation, CancellationToken cancellationToken = default);
+
+    /// <summary>Turns all waiting requests into followers with the next save.</summary>
+    Task AcceptAllRequestsAsync(int userId, CancellationToken cancellationToken = default);
+
     Task<bool> IsFollowingAsync(int followerId, int followingId, CancellationToken cancellationToken = default);
     Task<List<User>> GetFollowersAsync(int userId, CancellationToken cancellationToken = default);
     Task<List<User>> GetFollowingsAsync(int userId, CancellationToken cancellationToken = default);

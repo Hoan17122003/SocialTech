@@ -22,13 +22,11 @@ public sealed class UpdateCommentHandler(
     {
         var comment = await comments.GetDetailAsync(command.CommentId, cancellationToken)
             ?? throw new NotFoundException("Bình luận không tồn tại.");
-        if (comment.AuthorId != command.UserId) throw new ForbiddenException("Bạn không có quyền sửa bình luận này");
+        comment.EnsureAuthor(command.UserId);
 
-        var body = command.Request.Body ?? comment.Body;
-        var isNew = comment.Status == CommentStatus.PendingReview;
-        var needsReview = comment.RequestStatus(command.Request.Status ?? comment.Status, contentChanged: body != comment.Body);
-        comment.Body = body;
-        comment.UpdatedAtUtc = DateTime.UtcNow;
+        // A rejected comment was never announced either.
+        var isNew = comment.Status is CommentStatus.PendingReview or CommentStatus.RemovedByModerator;
+        var needsReview = comment.Edit(command.Request.Body, command.Request.Status);
         if (needsReview)
         {
             comments.KeepPending(comment);

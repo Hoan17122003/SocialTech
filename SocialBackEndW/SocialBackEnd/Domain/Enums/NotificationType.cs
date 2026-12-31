@@ -7,5 +7,9 @@ public enum NotificationType
     ArticlePublished = 1,
     ArticleComment = 2,
     CommentReply = 3,
-    ContentRejected = 4
+    ContentRejected = 4,
+    NewFollower = 5,
+    FollowRequest = 6,
+    FollowAccepted = 7,
+    ModerationDecision = 8
 }

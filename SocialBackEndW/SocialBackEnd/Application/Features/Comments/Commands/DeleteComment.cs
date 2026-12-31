@@ -21,14 +21,17 @@ public sealed class DeleteCommentHandler(
     {
         var comment = await comments.GetDetailAsync(command.CommentId, cancellationToken)
             ?? throw new NotFoundException("Bình luận không tồn tại.");
-        if (comment.AuthorId != command.UserId) throw new ForbiddenException("Bạn không có quyền xoá bình luận này");
+        comment.EnsureAuthor(command.UserId);
         if (await comments.IsReferencedAsync(comment.Id, cancellationToken))
             throw new ConflicException("Bình luận đã có phản hồi hoặc báo cáo nên không thể xóa.");
 
         var files = comment.Attachments.ToList();
-        foreach (var file in files) attachments.Remove(file);
-        comments.Remove(comment);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            await comments.DeleteReportsAsync(comment.Id, cancellationToken);
+            foreach (var file in files) attachments.Remove(file);
+            comments.Remove(comment);
+        }, cancellationToken);
         await media.DeleteFilesAsync(files.Select(x => x.FilePath));
         return default;
     }

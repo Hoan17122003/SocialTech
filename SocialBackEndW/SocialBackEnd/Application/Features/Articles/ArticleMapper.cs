@@ -8,16 +8,26 @@ using SocialBackEnd.Domain.Entities;
 namespace SocialBackEnd.Application.Features.Articles;
 
 /// <summary>Turns rows into responses: adds temporary links and what depends on the viewer.</summary>
-public sealed class ArticleMapper(IEntityMediaStorageService media)
+public sealed class ArticleMapper(IEntityMediaStorageService media, IArticleReadStore articles)
 {
-    public async Task<ArticleDetailModelView> ToViewAsync(ArticleRow row, int viewerId, ReactTypeEnums? myReaction) => new()
+    /// <summary>Adds the viewer's reactions and bookmarks with one query each, not one per article.</summary>
+    public async Task<List<ArticleDetailModelView>> ToViewsAsync(IReadOnlyList<ArticleRow> rows, int viewerId, CancellationToken cancellationToken)
+    {
+        var ids = rows.Select(x => x.Id).ToList();
+        var reactions = await articles.GetReactionsAsync(viewerId, ids, cancellationToken);
+        var saved = await articles.GetSavedAsync(viewerId, ids, cancellationToken);
+        return [.. await Task.WhenAll(rows.Select(row => ToViewAsync(
+            row, viewerId, reactions.TryGetValue(row.Id, out var reaction) ? reaction : null, saved.Contains(row.Id))))];
+    }
+
+    private async Task<ArticleDetailModelView> ToViewAsync(ArticleRow row, int viewerId, ReactTypeEnums? myReaction, bool isSaved) => new()
     {
         Id = row.Id,
         Title = row.Title,
         Content = row.Body ?? string.Empty,
         Attachments = await ToUrlsAsync(row.AttachmentKeys),
         IsPermissionEdit = row.AuthorId == viewerId,
-        CreateDate = row.CreatedAtUtc,
+        CreateDate = row.PublishedAtUtc,
         NameAuthor = row.AuthorName,
         PublicIdAuthor = row.AuthorPublicId,
         AvatarAuthor = await media.GetUrlAsync(row.AuthorAvatarKey),
@@ -25,7 +35,10 @@ public sealed class ArticleMapper(IEntityMediaStorageService media)
         // The list is cached for all users and can be older than the viewer's own reaction.
         CountReact = myReaction is null ? row.ReactionCount : Math.Max(row.ReactionCount, 1),
         MyReaction = myReaction,
-        Status = row.Status.ToString()
+        Status = row.Status.ToString(),
+        IsSaved = isSaved,
+        ModerationNote = row.AuthorId == viewerId ? row.ModerationNote : null,
+        CanAppeal = row.AuthorId == viewerId && row.CanAppeal
     };
 
     public async Task<CommentOfArticleModelView> ToViewAsync(CommentRow row, int viewerId) => new()
@@ -36,7 +49,10 @@ public sealed class ArticleMapper(IEntityMediaStorageService media)
         Attachments = await ToUrlsAsync(row.AttachmentKeys),
         IsPermissionEdit = row.AuthorId == viewerId,
         CreateDate = row.CreatedAtUtc,
-        ReplyToName = row.ReplyToName
+        ReplyToName = row.ReplyToName,
+        Status = row.Status.ToString(),
+        ModerationNote = row.AuthorId == viewerId ? row.ModerationNote : null,
+        CanAppeal = row.AuthorId == viewerId && row.CanAppeal
     };
 
     /// <summary>Answer to the author right after writing.</summary>

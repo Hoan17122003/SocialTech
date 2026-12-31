@@ -71,7 +71,7 @@ public sealed class ContentTests : IDisposable
         await _context.Emails.ReceivedWithAnyArgs(3).SendEmailAsync<NotificationArticleCreate>(default!, default!, default);
     }
 
-    /// <summary>A rejected article stays hidden, cannot be edited back, and its author is told.</summary>
+    /// <summary>A rejected article stays hidden and its author is told why. Only a changed text gets another check.</summary>
     [Fact]
     public async Task Rejected_article_is_removed()
     {
@@ -82,7 +82,14 @@ public sealed class ContentTests : IDisposable
         Assert.Equal(PostStatus.RemovedByModerator, Article(id).Status);
         var told = _context.Query(db => db.Notifications.Single());
         Assert.Equal((1, NotificationType.ContentRejected), (told.RecipientUserId, told.Type));
-        await Assert.ThrowsAsync<ForbiddenException>(() => UpdateAsync(id, new RequestUpdateArticle { Title = "lại" }));
+        var own = await _context.AskAsync<GetArticleQuery, ArticleDetailModelView>(new(1, id));
+        Assert.Equal(("bad", true), (own.ModerationNote, own.CanAppeal));
+        await Assert.ThrowsAsync<ValidationException>(() => UpdateAsync(id, new RequestUpdateArticle { Title = "Mới" }));
+
+        _context.Moderator.ReviewAsync(default!).ReturnsForAnyArgs(new ModerationVerdict(true, "ok"));
+        await UpdateAsync(id, new RequestUpdateArticle { Title = "lại" });
+        await _context.DeliverAsync();
+        Assert.Equal((PostStatus.Published, null), (Article(id).Status, Article(id).ModerationNote));
     }
 
     /// <summary>A draft is neither checked nor shown.</summary>
@@ -238,13 +245,13 @@ public sealed class ContentTests : IDisposable
     {
         var ids = _context.Query(db =>
         {
-            var posts = Enumerable.Range(1, 5).Select(x => new Post { AuthorId = 1, Title = $"{x}" }).ToList();
+            var posts = Enumerable.Range(1, 5).Select(x => new Post { AuthorId = 1, Title = $"{x}", PublishedAtUtc = DateTime.UtcNow }).ToList();
             db.AddRange(posts);
             db.SaveChanges();
             return posts.Select(x => x.Id).OrderDescending().ToList();
         });
         var first = await NewsAsync(2, limit: 2);
-        _context.Query(db => { db.Add(new Post { AuthorId = 1, Title = "chen vào" }); return db.SaveChanges(); });
+        _context.Query(db => { db.Add(new Post { AuthorId = 1, Title = "chen vào", PublishedAtUtc = DateTime.UtcNow }); return db.SaveChanges(); });
         var second = await NewsAsync(2, before: first[^1].Id, limit: 2);
 
         Assert.Equal(ids.Take(4), first.Concat(second).Select(x => x.Id));
@@ -434,5 +441,7 @@ public sealed class ContentTests : IDisposable
         _context.Query(db => { db.Posts.Single(x => x.Id == id).Status = PostStatus.Locked; return db.SaveChanges(); });
         await Assert.ThrowsAsync<ForbiddenException>(() => CommentAsync(id));
         await Assert.ThrowsAsync<ForbiddenException>(() => CommentAsync(id, 1));
+        // Its author could otherwise unlock it by publishing it again.
+        await Assert.ThrowsAsync<ForbiddenException>(() => UpdateAsync(id, new RequestUpdateArticle { Status = PostStatus.Published }));
     }
 }

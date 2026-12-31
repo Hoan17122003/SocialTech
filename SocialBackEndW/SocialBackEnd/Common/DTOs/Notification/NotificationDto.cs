@@ -8,4 +8,6 @@ public sealed record NotificationDto(
     string Message,
     bool IsRead,
     DateTime CreatedAtUtc,
-    DateTime? ReadAtUtc);
+    DateTime? ReadAtUtc,
+    // Whose profile it opens, for example a new follower.
+    Guid? ActorPublicId);

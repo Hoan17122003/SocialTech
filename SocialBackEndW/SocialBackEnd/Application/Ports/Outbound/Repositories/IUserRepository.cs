@@ -23,4 +23,6 @@ public interface IUserRepository : IRepository<User>
 
     Task<List<User>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken cancellationToken = default);
 
+    /// <summary>Finds people with a usable account by display name or username.</summary>
+    Task<List<DetailUserFollow>> SearchAsync(string text, Paganation paganation, CancellationToken cancellationToken = default);
 }

@@ -14,7 +14,6 @@ public sealed class GetArticleHandler(IArticleReadStore articles, ArticleMapper 
     public async Task<ArticleDetailModelView> HandleAsync(GetArticleQuery query, CancellationToken cancellationToken = default)
     {
         var row = await articles.FindAsync(query.ArticleId, query.UserId, cancellationToken) ?? throw new NotFoundException("Bài viết không tồn tại.");
-        var reactions = await articles.GetReactionsAsync(query.UserId, [row.Id], cancellationToken);
-        return await mapper.ToViewAsync(row, query.UserId, reactions.TryGetValue(row.Id, out var reaction) ? reaction : null);
+        return (await mapper.ToViewsAsync([row], query.UserId, cancellationToken))[0];
     }
 }

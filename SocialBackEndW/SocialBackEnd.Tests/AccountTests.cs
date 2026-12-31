@@ -233,7 +233,7 @@ public sealed class AccountTests : IDisposable
 
         Assert.Equal((true, false), await State(2, 1));
         Assert.Equal((false, true), await State(1, 2));
-        await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true));
+        await _context.SendAsync<SetFollowCommand, FollowState>(new(1, ChatTestContext.PublicId(2), true));
         Assert.Equal((true, true), await State(1, 2));
     }
 
@@ -292,10 +292,15 @@ public sealed class AccountTests : IDisposable
     [Fact]
     public async Task Follow_is_repeatable()
     {
-        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true)));
-        Assert.False(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true)));
-        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), false)));
-        await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(1), true)));
+        Task<FollowState> Set(int targetId, bool isFollowing) => _context.SendAsync<SetFollowCommand, FollowState>(new(1, ChatTestContext.PublicId(targetId), isFollowing));
+        Assert.Equal(FollowState.Following, await Set(2, true));
+        Assert.Equal(FollowState.Following, await Set(2, true));
+        Assert.Equal(FollowState.None, await Set(2, false));
+        Assert.Equal(FollowState.Following, await Set(2, true));
+        await Assert.ThrowsAsync<ValidationException>(() => Set(1, true));
+        // Told once, although the button was pressed again and again.
+        var told = _context.Query(db => db.Notifications.Single());
+        Assert.Equal((2, NotificationType.NewFollower, (Guid?)ChatTestContext.PublicId(1)), (told.RecipientUserId, told.Type, told.ActorPublicId));
     }
 
     /// <summary>Business exceptions become their status codes in one place.</summary>

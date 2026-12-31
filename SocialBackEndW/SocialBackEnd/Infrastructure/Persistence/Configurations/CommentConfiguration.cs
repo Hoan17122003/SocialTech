@@ -23,6 +23,9 @@ public sealed class CommentConfiguration : IEntityTypeConfiguration<Comment>
         builder.Property(x => x.CreatedAtUtc)
             .IsRequired();
 
+        builder.Property(x => x.ModerationNote)
+            .HasMaxLength(500);
+
         builder.HasIndex(x => new { x.PostId, x.CreatedAtUtc });
         builder.HasIndex(x => new { x.ParentCommentId, x.CreatedAtUtc });
 

@@ -1,3 +1,6 @@
+using SocialBackEnd.Domain.Enums;
+using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SocialBackEnd.Application.Abstractions;
@@ -45,6 +48,36 @@ public sealed class ArticleController : ControllerBase
             return BadRequest(ApiResponse<string>.Fail("Trang tiếp theo cần tham số before là id của bài viết cuối cùng."));
         return Ok(ApiResponse<List<ArticleDetailModelView>>.Ok(
             await handler.HandleAsync(new GetNewsQuery(User.GetUserId(), before, paganation.Limit), cancellationToken)));
+    }
+
+    /// <summary>Followed, own, saved, one author's or found articles; paging as in "news".</summary>
+    [HttpGet("list/{kind}")]
+    public async Task<IActionResult> ListArticles(
+        [FromRoute] ArticleListKind kind,
+        [FromQuery] int? before,
+        [FromQuery] int limit,
+        [FromQuery] PostStatus? status,
+        [FromQuery] Guid? author,
+        [FromQuery, StringLength(100)] string? text,
+        [FromServices] IQueryHandler<ListArticlesQuery, List<ArticleDetailModelView>> handler,
+        CancellationToken cancellationToken)
+        => Ok(ApiResponse<List<ArticleDetailModelView>>.Ok(
+            await handler.HandleAsync(new ListArticlesQuery(new ArticleFilter(User.GetUserId(), kind, status, author, text), before, limit), cancellationToken)));
+
+    [HttpPut("saved/{articleId:int}")]
+    public Task<IActionResult> Save(
+        [FromRoute] int articleId, [FromServices] ICommandHandler<SaveArticleCommand, Unit> handler, CancellationToken cancellationToken)
+        => SetSavedAsync(handler, articleId, true, cancellationToken);
+
+    [HttpDelete("saved/{articleId:int}")]
+    public Task<IActionResult> Unsave(
+        [FromRoute] int articleId, [FromServices] ICommandHandler<SaveArticleCommand, Unit> handler, CancellationToken cancellationToken)
+        => SetSavedAsync(handler, articleId, false, cancellationToken);
+
+    private async Task<IActionResult> SetSavedAsync(ICommandHandler<SaveArticleCommand, Unit> handler, int articleId, bool isSaved, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new SaveArticleCommand(User.GetUserId(), articleId, isSaved), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(isSaved));
     }
 
     [HttpPut("update/{articleId:int}")]

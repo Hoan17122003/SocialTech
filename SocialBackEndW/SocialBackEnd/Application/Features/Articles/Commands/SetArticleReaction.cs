@@ -18,7 +18,7 @@ public sealed class SetArticleReactionHandler(IArticleReadStore articles, IPostR
     {
         // JSON also accepts numbers, including ones without a name.
         if (command.Reaction is { } reaction && !System.Enum.IsDefined(reaction)) throw new ValidationException("Cảm xúc không hợp lệ.");
-        if (await articles.FindAsync(command.ArticleId, command.UserId, cancellationToken) is null)
+        if (!await articles.IsVisibleAsync(command.ArticleId, command.UserId, cancellationToken))
             throw new NotFoundException("Bài viết không tồn tại.");
 
         await posts.SetReactionAsync(command.ArticleId, command.UserId, command.Reaction, cancellationToken);

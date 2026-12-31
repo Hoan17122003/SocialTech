@@ -11,7 +11,7 @@ namespace SocialBackEnd.Application.Features.Users.Commands;
 public sealed record UpdateProfileCommand(int UserId, RequestUpdateAccount Request);
 
 public sealed class UpdateProfileHandler(
-    IUserRepository users, IEntityMediaStorageService media, IEventOutbox outbox) : ICommandHandler<UpdateProfileCommand, Unit>
+    IUserRepository users, IUserFollowRepository follows, IEntityMediaStorageService media, IEventOutbox outbox, IArticleFeedCache feedCache) : ICommandHandler<UpdateProfileCommand, Unit>
 {
     /// <summary>Changes the fields that were filled in; blank ones keep their value. A new picture appears after its virus scan.</summary>
     public async Task<Unit> HandleAsync(UpdateProfileCommand command, CancellationToken cancellationToken = default)
@@ -19,8 +19,8 @@ public sealed class UpdateProfileHandler(
         var request = command.Request;
         var user = await users.GetByIdAsync(command.UserId, cancellationToken) ?? throw new NotFoundException("Không tìm thấy người dùng.");
 
-        if (!string.IsNullOrWhiteSpace(request.DisplayName)) user.DisplayName = request.DisplayName.Trim();
-        if (!string.IsNullOrWhiteSpace(request.Bio)) user.Bio = request.Bio.Trim();
+        var wasPrivate = user.IsPrivateAccount;
+        if (user.ChangeProfile(request.DisplayName, request.Bio, request.IsPrivateAccount)) await follows.AcceptAllRequestsAsync(user.Id, cancellationToken);
 
         string? newImage = null;
         if (request.ProfileImageUrl is { Length: > 0 } image)
@@ -38,6 +38,9 @@ public sealed class UpdateProfileHandler(
             if (newImage is not null) await media.DeleteFilesAsync([newImage]);
             throw;
         }
+
+        // The common feed must not go on showing the articles of an account that is private now.
+        if (wasPrivate != user.IsPrivateAccount) await feedCache.InvalidateAsync();
 
         return default;
     }

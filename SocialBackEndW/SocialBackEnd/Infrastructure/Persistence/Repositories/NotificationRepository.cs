@@ -12,12 +12,12 @@ public sealed class NotificationRepository : RepositoryBase<Notification>, INoti
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Notification>> GetByRecipientUserIdAsync(int userId, int take, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<Notification>> GetByRecipientUserIdAsync(int userId, int? beforeId, int take, CancellationToken cancellationToken = default)
     {
         return await DbContext.Notifications
             .AsNoTracking()
-            .Where(notification => notification.RecipientUserId == userId)
-            .OrderByDescending(notification => notification.CreatedAtUtc)
+            .Where(notification => notification.RecipientUserId == userId && (beforeId == null || notification.Id < beforeId))
+            .OrderByDescending(notification => notification.CreatedAtUtc).ThenByDescending(notification => notification.Id)
             .Take(take)
             .ToListAsync(cancellationToken);
     }

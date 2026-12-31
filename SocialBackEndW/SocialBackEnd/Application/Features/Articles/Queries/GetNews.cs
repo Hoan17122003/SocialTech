@@ -24,7 +24,6 @@ public sealed class GetNewsHandler(IArticleReadStore articles, ArticleMapper map
         if (query.BeforeId is null)
             rows = [.. await articles.GetPendingAsync(query.UserId, MaxPending, cancellationToken), .. rows];
 
-        var reactions = await articles.GetReactionsAsync(query.UserId, rows.Select(x => x.Id).ToList(), cancellationToken);
-        return [.. await Task.WhenAll(rows.Select(row => mapper.ToViewAsync(row, query.UserId, reactions.TryGetValue(row.Id, out var reaction) ? reaction : null)))];
+        return await mapper.ToViewsAsync(rows, query.UserId, cancellationToken);
     }
 }

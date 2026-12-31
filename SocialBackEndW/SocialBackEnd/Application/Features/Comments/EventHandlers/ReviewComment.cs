@@ -30,32 +30,22 @@ public sealed class ReviewComment(
 
         // All files are scanned for viruses, but the AI only checks the text of comments, not their pictures.
         var infected = await scanner.FindInfectedAsync(comment.Attachments.Select(x => x.FilePath), cancellationToken);
-        var isApproved = infected.Count == 0
-            && (await moderator.ReviewAsync(new ContentToReview(null, comment.Body, []), cancellationToken)).IsApproved;
+        var verdict = infected.Count > 0
+            ? new ModerationVerdict(false, "Tệp đính kèm có virus.")
+            : await moderator.ReviewAsync(new ContentToReview(null, comment.Body, []), cancellationToken);
+        var isApproved = verdict.IsApproved;
         var avatarUrl = await media.GetUrlAsync(comment.Author.ProfileImageUrl);
         var isDecided = false;
         await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
-            isDecided = await comments.TryDecideAsync(comment.Id, comment.UpdatedAtUtc,
-                isApproved ? CommentStatus.Published : CommentStatus.RemovedByModerator, cancellationToken);
+            isDecided = await comments.TryDecideAsync(
+                comment,
+                isApproved ? new(CommentStatus.Published, null, false) : new(CommentStatus.RemovedByModerator, verdict.ToNote(), false),
+                cancellationToken);
             if (!isDecided) return;
             foreach (var attachment in comment.Attachments.Where(x => infected.Contains(x.FilePath)).ToList()) attachments.Remove(attachment);
             if (!isApproved || !integrationEvent.IsNew) return;
-            outbox.Add(comment.PostId, new CommentCreatedIntegrationEvent
-            {
-                CommentId = comment.Id,
-                CommentAuthorId = comment.AuthorId,
-                CommentAuthorDisplayName = comment.Author.DisplayName,
-                CommentAuthorAvatarUrl = avatarUrl,
-                CommentBody = comment.Body,
-                ParentCommentId = comment.ParentCommentId,
-                ParentCommentAuthorId = comment.ParentComment?.AuthorId,
-                ParentCommentAuthorDisplayName = comment.ParentComment?.Author.DisplayName,
-                ArticleId = comment.PostId,
-                ArticleAuthorId = comment.Post.AuthorId,
-                ArticleAuthorDisplayName = comment.Post.Author.DisplayName,
-                CreateDate = comment.CreatedAtUtc
-            });
+            outbox.Add(comment.PostId, comment.ToCreatedEvent(avatarUrl));
         }, cancellationToken);
         if (!isDecided) return;
 
@@ -63,7 +53,7 @@ public sealed class ReviewComment(
         if (!isApproved)
         {
             await notifications.SendAsync([comment.AuthorId], NotificationType.ContentRejected, comment.PostId, comment.Id,
-                $"Bình luận của bạn không được hiển thị vì chứa {(infected.Count > 0 ? "tệp có virus" : "nội dung không phù hợp")}.", cancellationToken);
+                $"Bình luận của bạn không được hiển thị vì chứa {(infected.Count > 0 ? "tệp có virus" : "nội dung không phù hợp")}. Bạn có thể sửa và gửi lại, hoặc khiếu nại.", cancellationToken);
         }
     }
 }

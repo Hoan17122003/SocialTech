@@ -37,16 +37,16 @@ public sealed class ReviewArticle(
 
         // No transaction is open during the scan or while the AI thinks. An infected article costs no AI quota.
         var infected = await scanner.FindInfectedAsync(article.Attachments.Select(x => x.FilePath), cancellationToken);
-        var isApproved = infected.Count == 0 && await IsContentApprovedAsync(article, cancellationToken);
+        var verdict = infected.Count > 0 ? new ModerationVerdict(false, "Tệp đính kèm có virus.") : await ReviewContentAsync(article, cancellationToken);
+        var isApproved = verdict.IsApproved;
 
         var isFirstPublication = article.PublishedAtUtc is null;
         var isDecided = false;
         await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
             isDecided = await posts.TryDecideAsync(
-                article.Id,
-                article.UpdatedAtUtc,
-                isApproved ? PostStatus.Published : PostStatus.RemovedByModerator,
+                article,
+                isApproved ? new(PostStatus.Published, null, false) : new(PostStatus.RemovedByModerator, verdict.ToNote(), false),
                 isApproved ? article.PublishedAtUtc ?? DateTime.UtcNow : article.PublishedAtUtc,
                 cancellationToken);
             if (!isDecided) return;
@@ -60,16 +60,16 @@ public sealed class ReviewArticle(
         if (!isApproved)
         {
             await notifications.SendAsync([article.AuthorId], NotificationType.ContentRejected, article.Id, null,
-                $"Bài viết \"{article.Title}\" không được đăng vì chứa {(infected.Count > 0 ? "tệp có virus" : "nội dung không phù hợp")}.", cancellationToken);
+                $"Bài viết \"{article.Title}\" không được đăng vì chứa {(infected.Count > 0 ? "tệp có virus" : "nội dung không phù hợp")}. Bạn có thể sửa và gửi lại, hoặc khiếu nại.", cancellationToken);
         }
     }
 
-    private async Task<bool> IsContentApprovedAsync(Post article, CancellationToken cancellationToken)
+    private async Task<ModerationVerdict> ReviewContentAsync(Post article, CancellationToken cancellationToken)
     {
         var images = await Task.WhenAll(article.Attachments
             .Where(x => ImageTypes.ContainsKey(x.FileExtension))
             .Select(x => LoadAsync(x, cancellationToken)));
-        return (await moderator.ReviewAsync(new ContentToReview(article.Title, article.Body, images), cancellationToken)).IsApproved;
+        return await moderator.ReviewAsync(new ContentToReview(article.Title, article.Body, images), cancellationToken);
     }
 
     private async Task<ImageToReview> LoadAsync(Attachments attachment, CancellationToken cancellationToken)

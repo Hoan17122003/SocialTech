@@ -102,6 +102,7 @@ public sealed class ContentTestContext : IDisposable
             .AddScoped<ICommentRepository, CommentRepository>()
             .AddScoped<IAttachmentRepository, AttachmentRepository>()
             .AddScoped<INotificationRepository, NotificationRepository>()
+            .AddScoped<IContentReportRepository, ContentReportRepository>()
             .AddScoped<ArticleReadStore>()
             .AddScoped(sp => ActivatorUtilities.CreateInstance<CachedArticleReadStore>(sp, sp.GetRequiredService<ArticleReadStore>()))
             .AddScoped<IArticleReadStore>(sp => sp.GetRequiredService<CachedArticleReadStore>())

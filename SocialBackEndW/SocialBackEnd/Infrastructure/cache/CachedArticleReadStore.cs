@@ -12,7 +12,7 @@ namespace SocialBackEnd.Infrastructure.cache;
 public sealed class CachedArticleReadStore(
     IArticleReadStore inner, ICacheInternal cache, ILogger<CachedArticleReadStore> logger) : IArticleReadStore, IArticleFeedCache
 {
-    private const string FirstPageKey = "article-feed:v1:first";
+    private const string FirstPageKey = "article-feed:v2:first";
     private const int CachedRows = 50;
 
     // Short, because a reader who loaded the page just before a change can store it just after the invalidation.
@@ -40,6 +40,18 @@ public sealed class CachedArticleReadStore(
     /// <inheritdoc />
     public Task<IReadOnlyList<ArticleRow>> GetPendingAsync(int authorId, int take, CancellationToken cancellationToken = default)
         => inner.GetPendingAsync(authorId, take, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ArticleRow>> ListAsync(ArticleFilter filter, int? beforeId, int take, CancellationToken cancellationToken = default)
+        => inner.ListAsync(filter, beforeId, take, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> IsVisibleAsync(int articleId, int viewerId, CancellationToken cancellationToken = default)
+        => inner.IsVisibleAsync(articleId, viewerId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyCollection<int>> GetSavedAsync(int userId, IReadOnlyCollection<int> articleIds, CancellationToken cancellationToken = default)
+        => inner.GetSavedAsync(userId, articleIds, cancellationToken);
 
     /// <inheritdoc />
     public Task<ArticleRow?> FindAsync(int articleId, int viewerId, CancellationToken cancellationToken = default)

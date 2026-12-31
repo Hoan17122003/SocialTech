@@ -5,8 +5,8 @@ namespace SocialBackEnd.Application.Ports.Outbound.Repositories;
 
 public interface INotificationRepository : IRepository<Notification>
 {
-    /// <summary>Returns the newest notifications of a user, newest first.</summary>
-    Task<IReadOnlyList<Notification>> GetByRecipientUserIdAsync(int userId, int take, CancellationToken cancellationToken = default);
+    /// <summary>Returns the newest notifications of a user that are older than the given id.</summary>
+    Task<IReadOnlyList<Notification>> GetByRecipientUserIdAsync(int userId, int? beforeId, int take, CancellationToken cancellationToken = default);
 
     Task<bool> SourceExistsAsync(int postId, int? commentId, CancellationToken cancellationToken = default);
 

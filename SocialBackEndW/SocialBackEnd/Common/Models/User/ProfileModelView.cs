@@ -20,6 +20,9 @@ public record ProfileModelView
     /// <summary>The viewer follows this person.</summary>
     public bool IsFollowing { set; get; }
 
+    /// <summary>The viewer asked to follow this private account and waits for an answer.</summary>
+    public bool IsFollowRequested { set; get; }
+
     /// <summary>This person follows the viewer. Direct chat needs both.</summary>
     public bool IsFollower { set; get; }
 };

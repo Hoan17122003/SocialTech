@@ -12,4 +12,10 @@ public sealed record ContentToReview(string? Title, string? Body, IReadOnlyList<
 
 public sealed record ImageToReview(string FileName, string ContentType, byte[] Data);
 
-public sealed record ModerationVerdict(bool IsApproved, string Reason);
+public sealed record ModerationVerdict(bool IsApproved, string Reason)
+{
+    /// <summary>The reason, short enough for the database: an AI does not count characters.</summary>
+    public string ToNote() => Reason.Length <= MaxNoteLength ? Reason : Reason[..MaxNoteLength];
+
+    public const int MaxNoteLength = 500;
+}

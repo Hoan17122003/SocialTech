@@ -1,3 +1,4 @@
+using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
@@ -58,9 +59,15 @@ public class NotificationHub : Hub
     public Task ClearMyNotifications([FromServices] ICommandHandler<ClearNotificationsCommand, Unit> handler)
         => handler.HandleAsync(new ClearNotificationsCommand(GetRequiredUserId()), Context.ConnectionAborted);
 
-    public Task JoinPostGroup(int postId)
+    /// <summary>The page before the oldest notification the client has.</summary>
+    public Task<IReadOnlyList<NotificationDto>> GetOlderNotifications(
+        int beforeId, [FromServices] IQueryHandler<GetNotificationsQuery, IReadOnlyList<NotificationDto>> handler)
+        => handler.HandleAsync(new GetNotificationsQuery(GetRequiredUserId(), beforeId), Context.ConnectionAborted);
+
+    public async Task JoinPostGroup(int postId, [FromServices] IArticleReadStore articles)
     {
-        return Groups.AddToGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
+        await EnsureVisibleAsync(postId, articles);
+        await Groups.AddToGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
     }
 
     public Task LeavePostGroup(int postId)
@@ -68,9 +75,10 @@ public class NotificationHub : Hub
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
     }
 
-    public Task JoinCommentDisplayGroup(int postId)
+    public async Task JoinCommentDisplayGroup(int postId, [FromServices] IArticleReadStore articles)
     {
-        return Groups.AddToGroupAsync(Context.ConnectionId, GetCommentDisplayGroupName(postId));
+        await EnsureVisibleAsync(postId, articles);
+        await Groups.AddToGroupAsync(Context.ConnectionId, GetCommentDisplayGroupName(postId));
     }
 
     public Task LeaveCommentDisplayGroup(int postId)
@@ -83,6 +91,12 @@ public class NotificationHub : Hub
     public static string GetPostGroupName(int postId) => $"post:{postId}";
 
     public static string GetCommentDisplayGroupName(int postId) => $"post:{postId}:comment-display";
+
+    /// <summary>New comments are sent to these groups, and not everyone may read them.</summary>
+    private async Task EnsureVisibleAsync(int postId, IArticleReadStore articles)
+    {
+        if (!await articles.IsVisibleAsync(postId, GetRequiredUserId(), Context.ConnectionAborted)) throw new HubException("Bài viết không tồn tại.");
+    }
 
     private int GetRequiredUserId()
         => int.TryParse(GetCurrentUserId(), out var userId) ? userId : throw new HubException("Unauthorized connection.");

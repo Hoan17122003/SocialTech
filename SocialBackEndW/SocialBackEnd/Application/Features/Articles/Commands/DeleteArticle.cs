@@ -18,7 +18,7 @@ public sealed class DeleteArticleHandler(
     {
         var article = await posts.GetWithAttachmentsAsync(command.ArticleId, cancellationToken)
             ?? throw new NotFoundException("Bài viết không tồn tại.");
-        if (article.AuthorId != command.UserId) throw new ForbiddenException("Bạn không có quyền xoá bài viết này");
+        article.EnsureAuthor(command.UserId);
         if (await posts.IsReportedAsync(article.Id, cancellationToken))
             throw new ConflicException("Bài viết đang có báo cáo nên chưa thể xóa.");
 

@@ -22,4 +22,12 @@ public record ArticleDetailModelView
 
     /// <summary>Name of the PostStatus, so the author sees that an article is still being checked.</summary>
     public string Status { get; init; }
+
+    public bool IsSaved { get; init; }
+
+    /// <summary>Why a moderator or the automatic check removed or locked it. Only the author gets it.</summary>
+    public string? ModerationNote { get; init; }
+
+    /// <summary>The author can still ask a moderator to look at the removal.</summary>
+    public bool CanAppeal { get; init; }
 }

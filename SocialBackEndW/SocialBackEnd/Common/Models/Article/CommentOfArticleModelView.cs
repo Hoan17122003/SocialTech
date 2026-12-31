@@ -11,6 +11,14 @@ public record CommentOfArticleModelView
 
     /// <summary>Whose comment this one answers; null for a comment on the article itself.</summary>
     public string? ReplyToName { get; init; }
+
+    /// <summary>Name of the CommentStatus.</summary>
+    public string Status { get; init; }
+
+    /// <inheritdoc cref="ArticleDetailModelView.ModerationNote"/>
+    public string? ModerationNote { get; init; }
+
+    public bool CanAppeal { get; init; }
 }
 
 public record CommentAuthorModelView

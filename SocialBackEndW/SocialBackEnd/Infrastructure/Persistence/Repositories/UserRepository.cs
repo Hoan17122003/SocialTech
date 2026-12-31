@@ -50,6 +50,7 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
                 FollowersCount = x.Followers.Count,
                 FollowingsCount = x.Followings.Count,
                 IsPermissionEdit = false,
+                IsFollowRequested = DbContext.FollowRequests.Any(request => request.TargetId == x.Id && request.RequesterId == viewerId),
                 IsFollowing = x.Followers.Any(follow => follow.FollowerId == viewerId),
                 IsFollower = x.Followings.Any(follow => follow.FollowingId == viewerId)
             })
@@ -57,11 +58,10 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
         if (profile is null) return null;
 
         // A second query, because "the newest 20 per user" inside the first one needs SQL that not every database has.
-        var posts = DbContext.Posts.Where(post => post.AuthorId == profile.Id
-            && (post.Status == PostStatus.Published || post.Status == PostStatus.Locked || post.AuthorId == viewerId));
+        var posts = DbContext.Posts.VisibleTo(viewerId).Where(post => post.AuthorId == profile.Id);
         profile.PostCounts = await posts.CountAsync(cancellationToken);
         profile.RecentPosts = await posts
-            .OrderByDescending(post => post.PublishedAtUtc ?? post.CreatedAtUtc)
+            .OrderByDescending(post => post.PublishedAtUtc ?? post.CreatedAtUtc).ThenByDescending(post => post.Id)
             .Take(RecentPosts)
             .Select(post => new PostModelView(
                 post.Id,
@@ -138,4 +138,17 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
             .ToListAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    // shortcut: reads every account, like the article search; move to Elasticsearch when it gets slow.
+    public Task<List<DetailUserFollow>> SearchAsync(string text, Paganation paganation, CancellationToken cancellationToken = default)
+    {
+        var (skip, take) = paganation.ToRange();
+        return DbContext.Users
+            .Where(x => x.IsEmailVerified && (x.DisplayName.Contains(text) || x.Username.Contains(text)))
+            .OrderBy(x => x.DisplayName).ThenBy(x => x.Id)
+            .Skip(skip)
+            .Take(take)
+            .Select(x => new DetailUserFollow(x.PublicId, x.ProfileImageUrl ?? string.Empty, x.DisplayName))
+            .ToListAsync(cancellationToken);
+    }
 }

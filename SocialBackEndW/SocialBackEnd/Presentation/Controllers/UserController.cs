@@ -1,8 +1,10 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Users.Commands;
 using SocialBackEnd.Application.Features.Users.Queries;
+using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.User;
 using SocialBackEnd.Common.Models;
 using SocialBackEnd.Common.Models.User;
@@ -92,13 +94,13 @@ public sealed class UserController : ControllerBase
     [Authorize]
     [HttpPost("follow/{publicId:guid}")]
     public Task<IActionResult> FollowAccount(
-        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
+        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, FollowState> handler, CancellationToken cancellationToken)
         => SetFollowAsync(handler, publicId, true, cancellationToken);
 
     [Authorize]
     [HttpPost("unfollow/{publicId:guid}")]
     public Task<IActionResult> UnFollowAccount(
-        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
+        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, FollowState> handler, CancellationToken cancellationToken)
         => SetFollowAsync(handler, publicId, false, cancellationToken);
 
     [Authorize]
@@ -108,6 +110,28 @@ public sealed class UserController : ControllerBase
         => Ok(ApiResponse<List<DetailUserFollow>>.Ok(
             await handler.HandleAsync(new GetFollowersQuery(User.GetUserId(), request.Paganation), cancellationToken)));
 
-    private async Task<IActionResult> SetFollowAsync(ICommandHandler<SetFollowCommand, bool> handler, Guid targetPublicId, bool isFollowing, CancellationToken cancellationToken)
-        => Ok(ApiResponse<bool>.Ok(await handler.HandleAsync(new SetFollowCommand(User.GetUserId(), targetPublicId, isFollowing), cancellationToken)));
+    /// <summary>People who ask to follow the user's private account.</summary>
+    [Authorize]
+    [HttpGet("follow-requests")]
+    public async Task<IActionResult> GetFollowRequests(
+        [FromQuery] Paganation paganation, [FromServices] IQueryHandler<GetFollowRequestsQuery, List<DetailUserFollow>> handler, CancellationToken cancellationToken)
+        => Ok(ApiResponse<List<DetailUserFollow>>.Ok(await handler.HandleAsync(new GetFollowRequestsQuery(User.GetUserId(), paganation), cancellationToken)));
+
+    [Authorize]
+    [HttpPost("follow-requests/{publicId:guid}/{answer:regex(^(accept|decline)$)}")]
+    public async Task<IActionResult> AnswerFollowRequest(
+        [FromRoute] Guid publicId, [FromRoute] string answer, [FromServices] ICommandHandler<AnswerFollowRequestCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new AnswerFollowRequestCommand(User.GetUserId(), publicId, answer == "accept"), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    [Authorize]
+    [HttpGet("search")]
+    public async Task<IActionResult> Search(
+        [FromQuery, StringLength(100)] string? text, [FromQuery] Paganation paganation, [FromServices] IQueryHandler<SearchUsersQuery, List<DetailUserFollow>> handler, CancellationToken cancellationToken)
+        => Ok(ApiResponse<List<DetailUserFollow>>.Ok(await handler.HandleAsync(new SearchUsersQuery(text ?? string.Empty, paganation), cancellationToken)));
+
+    private async Task<IActionResult> SetFollowAsync(ICommandHandler<SetFollowCommand, FollowState> handler, Guid targetPublicId, bool isFollowing, CancellationToken cancellationToken)
+        => Ok(ApiResponse<string>.Ok((await handler.HandleAsync(new SetFollowCommand(User.GetUserId(), targetPublicId, isFollowing), cancellationToken)).ToString()));
 }

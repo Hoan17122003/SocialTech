@@ -27,18 +27,11 @@ public sealed class UpdateArticleHandler(
         var request = command.Request;
         var article = await posts.GetWithAttachmentsAsync(command.ArticleId, cancellationToken)
             ?? throw new NotFoundException("Bài viết không tồn tại.");
-        if (article.AuthorId != command.UserId) throw new ForbiddenException("Bạn không có quyền với hành động cập nhật bài viết này");
+        article.EnsureAuthor(command.UserId);
 
         var (removed, added) = await CompareAttachmentsAsync(article, request.Attachments, cancellationToken);
-        var title = request.Title ?? article.Title;
-        var body = request.Content ?? article.Body;
-        var needsReview = article.RequestStatus(
-            request.Status ?? article.Status,
-            contentChanged: title != article.Title || body != article.Body || added.Count > 0);
-        article.Title = title;
-        article.Body = body;
+        var needsReview = article.Edit(request.Title, request.Content, added.Count > 0, request.Status);
         article.CommunityId = request.CommunityId ?? article.CommunityId;
-        article.UpdatedAtUtc = DateTime.UtcNow;
 
         var files = await media.SaveAttachmentsAsync("posts", added, cancellationToken);
         try
