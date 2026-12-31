@@ -117,25 +117,34 @@ export const MessageItem = memo(function MessageItem({
                 >
                     {message.attachments.length > 0 && (
                         <div className={cn('flex flex-wrap gap-1', isMine && 'justify-end')}>
-                            {message.attachments.map((image) => (
-                                <a
-                                    key={image.key}
-                                    href={image.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    // Fixed size: a loading image must not push the scroll position around.
-                                    className="relative block h-40 w-40 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--bg-hover)]"
-                                >
-                                    <Image
-                                        src={image.url}
-                                        alt="Ảnh đính kèm"
-                                        fill
-                                        unoptimized
-                                        sizes="160px"
-                                        className="object-cover"
-                                    />
-                                </a>
-                            ))}
+                            {message.attachments.map((image) =>
+                                image.url ? (
+                                    <a
+                                        key={image.key}
+                                        href={image.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        // Fixed size: a loading image must not push the scroll position around.
+                                        className="relative block h-40 w-40 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--bg-hover)]"
+                                    >
+                                        <Image
+                                            src={image.url}
+                                            alt="Ảnh đính kèm"
+                                            fill
+                                            unoptimized
+                                            sizes="160px"
+                                            className="object-cover"
+                                        />
+                                    </a>
+                                ) : (
+                                    <div
+                                        key={image.key}
+                                        className="flex h-40 w-40 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--bg-hover)] p-3 text-center text-xs text-[var(--muted)]"
+                                    >
+                                        {image.isBlocked ? 'Ảnh bị chặn vì không an toàn' : 'Đang kiểm tra ảnh…'}
+                                    </div>
+                                ),
+                            )}
                         </div>
                     )}
                     {(message.content || message.isDeleted) && (

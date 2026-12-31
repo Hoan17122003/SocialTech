@@ -30,7 +30,8 @@ export type Conversation = {
     avatarUrl: string | null;
 };
 
-export type ChatAttachment = { key: string; url: string };
+// Without a url the image is still being scanned for viruses, or was blocked.
+export type ChatAttachment = { key: string; url: string | null; isBlocked?: boolean };
 export type ChatReaction = { userId: string; emoji: string };
 export type ChatReply = { messageId: string; sentAtUtc: string; senderName: string; preview: string };
 

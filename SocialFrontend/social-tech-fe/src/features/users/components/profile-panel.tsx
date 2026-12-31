@@ -101,7 +101,11 @@ export function ProfilePanel({ userId }: { userId?: string }) {
                 profileImageUrl: avatar,
                 ...(password ? { password } : {}),
             });
-            setStatus('Cập nhật thông tin tài khoản thành công.');
+            setStatus(
+                avatar
+                    ? 'Đã lưu. Ảnh đại diện mới sẽ hiện sau khi kiểm tra virus xong.'
+                    : 'Cập nhật thông tin tài khoản thành công.',
+            );
 
             // Refresh local profile data representation
             setProfile((prev) =>
