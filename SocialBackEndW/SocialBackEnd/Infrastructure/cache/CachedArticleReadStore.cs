@@ -1,6 +1,7 @@
 using SocialBackEnd.Application.Ports.Outbound.cache;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Enum;
 
 namespace SocialBackEnd.Infrastructure.cache;
 
@@ -43,6 +44,10 @@ public sealed class CachedArticleReadStore(
     /// <inheritdoc />
     public Task<ArticleRow?> FindAsync(int articleId, int viewerId, CancellationToken cancellationToken = default)
         => inner.FindAsync(articleId, viewerId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyDictionary<int, ReactTypeEnums>> GetReactionsAsync(int userId, IReadOnlyCollection<int> articleIds, CancellationToken cancellationToken = default)
+        => inner.GetReactionsAsync(userId, articleIds, cancellationToken);
 
     /// <inheritdoc />
     public Task<IReadOnlyList<CommentRow>> GetCommentsAsync(int articleId, int viewerId, Paganation paganation, CancellationToken cancellationToken = default)

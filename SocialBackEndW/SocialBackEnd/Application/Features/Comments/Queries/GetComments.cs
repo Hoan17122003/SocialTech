@@ -10,7 +10,7 @@ public sealed record GetCommentsQuery(int UserId, int ArticleId, Paganation Paga
 
 public sealed class GetCommentsHandler(IArticleReadStore articles, ArticleMapper mapper) : IQueryHandler<GetCommentsQuery, List<CommentOfArticleModelView>>
 {
-    /// <summary>Returns one page of top-level comments, newest first, including the user's own ones under review.</summary>
+    /// <summary>Returns one page of comments and replies, newest first, including the user's own ones under review.</summary>
     public async Task<List<CommentOfArticleModelView>> HandleAsync(GetCommentsQuery query, CancellationToken cancellationToken = default)
     {
         var rows = await articles.GetCommentsAsync(query.ArticleId, query.UserId, query.Paganation, cancellationToken);

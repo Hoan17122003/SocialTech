@@ -990,7 +990,7 @@ namespace SocialBackEnd.Migrations
                     b.Property<int?>("ReactEnums")
                         .HasColumnType("int");
 
-                    b.Property<int>("ReactTypeId")
+                    b.Property<int?>("ReactTypeId")
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
@@ -1001,11 +1001,12 @@ namespace SocialBackEnd.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PostId");
-
                     b.HasIndex("ReactTypeId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("PostId", "UserId")
+                        .IsUnique();
 
                     b.ToTable("Reactions", (string)null);
                 });
@@ -1348,8 +1349,7 @@ namespace SocialBackEnd.Migrations
                     b.HasOne("SocialBackEnd.Domain.Entities.ReactType", "React")
                         .WithMany("Reactions")
                         .HasForeignKey("ReactTypeId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SocialBackEnd.Domain.Entities.User", "User")
                         .WithMany("Reactions")

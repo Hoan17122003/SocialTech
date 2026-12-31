@@ -7,10 +7,13 @@ using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Application.Features.Articles.Commands;
 using SocialBackEnd.Application.Features.Articles.Queries;
 using SocialBackEnd.Application.Features.Comments.Commands;
+using SocialBackEnd.Application.Features.Comments.Queries;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
+using SocialBackEnd.Common.DTOs;
 using SocialBackEnd.Common.DTOs.Article;
 using SocialBackEnd.Common.DTOs.Comment;
 using SocialBackEnd.Common.DTOs.Mail;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.Common.Models.Article;
 using SocialBackEnd.Domain.Entities;
@@ -323,5 +326,72 @@ public sealed class ContentTests : IDisposable
         Assert.Equal(isApproved, GeminiContentModerator.ParseVerdict(answer).IsApproved);
         Assert.ThrowsAny<JsonException>(() => GeminiContentModerator.ParseVerdict("Xin lỗi, tôi không chắc."));
         Assert.ThrowsAny<JsonException>(() => GeminiContentModerator.ParseVerdict("{\"result\":\"maybe\"}"));
+    }
+
+    /// <summary>One reaction per person: choosing another one replaces it, choosing none removes it.</summary>
+    [Fact]
+    public async Task Reaction_is_stored_once_per_user()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        Task<Unit> React(int userId, ReactTypeEnums? reaction) => _context.SendAsync<SetArticleReactionCommand, Unit>(new(userId, id, reaction));
+        async Task<(int, ReactTypeEnums?)> Seen(int userId)
+        {
+            var article = await _context.AskAsync<GetArticleQuery, ArticleDetailModelView>(new(userId, id));
+            Assert.Equal(article.MyReaction, Assert.Single(await NewsAsync(userId)).MyReaction);
+            return (article.CountReact, article.MyReaction);
+        }
+
+        await React(2, ReactTypeEnums.Like);
+        await React(3, ReactTypeEnums.Wow);
+        await React(2, ReactTypeEnums.Love);
+        Assert.Equal((2, ReactTypeEnums.Love), await Seen(2));
+        Assert.Equal((2, null), await Seen(1));
+
+        await React(2, null);
+        await React(2, null);
+        Assert.Equal((1, null), await Seen(2));
+
+        await Assert.ThrowsAsync<ValidationException>(() => React(2, (ReactTypeEnums)99));
+        var draft = await CreateAsync(PostStatus.Draft);
+        await Assert.ThrowsAsync<NotFoundException>(() => _context.SendAsync<SetArticleReactionCommand, Unit>(new(2, draft, ReactTypeEnums.Like)));
+    }
+
+    /// <summary>The cached feed can be older than the user's own reaction; "you and nobody" must not appear.</summary>
+    [Fact]
+    public async Task Own_reaction_is_counted_despite_the_cache()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        await NewsAsync(2);
+        await _context.SendAsync<SetArticleReactionCommand, Unit>(new(2, id, ReactTypeEnums.Like));
+        Assert.Equal(1, Assert.Single(await NewsAsync(2)).CountReact);
+    }
+
+    /// <summary>What is counted is also listed, and a reply names the person it answers.</summary>
+    [Fact]
+    public async Task Replies_are_listed()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        var parent = await CommentAsync(id);
+        await _context.DeliverAsync();
+        var reply = await CommentAsync(id, 3, parent.Id);
+        await _context.DeliverAsync();
+
+        var list = await _context.AskAsync<GetCommentsQuery, List<CommentOfArticleModelView>>(new(4, id, new Paganation { Page = 1, Limit = 10 }));
+        Assert.Equal([(reply.Id, "User 2"), (parent.Id, null)], list.Select(x => (x.Id, x.ReplyToName)));
+        Assert.Equal(list.Count, (await _context.AskAsync<GetArticleQuery, ArticleDetailModelView>(new(4, id))).CountComment);
+    }
+
+    /// <summary>A locked article can be read but not discussed any more, not even by its author.</summary>
+    [Fact]
+    public async Task Locked_article_takes_no_comments()
+    {
+        var id = await CreateAsync();
+        await _context.DeliverAsync();
+        _context.Query(db => { db.Posts.Single(x => x.Id == id).Status = PostStatus.Locked; return db.SaveChanges(); });
+        await Assert.ThrowsAsync<ForbiddenException>(() => CommentAsync(id));
+        await Assert.ThrowsAsync<ForbiddenException>(() => CommentAsync(id, 1));
     }
 }

@@ -1,3 +1,5 @@
+using SocialBackEnd.Common.Enum;
+
 namespace SocialBackEnd.Common.Models.Article;
 
 public record ArticleDetailModelView
@@ -11,6 +13,10 @@ public record ArticleDetailModelView
     public string NameAuthor { get; init; }
     public int CountComment { get; init; } = 0;
     public int CountReact { get; init; } = 0;
+
+    /// <summary>The viewer's own reaction.</summary>
+    public ReactTypeEnums? MyReaction { get; init; }
+
     public Guid PublicIdAuthor { get; init; }
     public string AvatarAuthor { get; init; }
 

@@ -8,6 +8,9 @@ public record CommentOfArticleModelView
     public List<string> Attachments { get; init; } = new List<string>();
     public bool IsPermissionEdit { get; init; }
     public DateTime CreateDate { get; init; }
+
+    /// <summary>Whose comment this one answers; null for a comment on the article itself.</summary>
+    public string? ReplyToName { get; init; }
 }
 
 public record CommentAuthorModelView

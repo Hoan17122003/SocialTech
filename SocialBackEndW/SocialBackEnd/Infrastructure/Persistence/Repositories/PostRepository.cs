@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using SocialBackend.Domain.Entities;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 
@@ -26,6 +28,34 @@ public sealed class PostRepository : RepositoryBase<Post>, IPostRepository
             .ExecuteUpdateAsync(set => set
                 .SetProperty(x => x.Status, status)
                 .SetProperty(x => x.PublishedAtUtc, publishedAtUtc), cancellationToken) > 0;
+
+    /// <inheritdoc />
+    public async Task SetReactionAsync(int articleId, int userId, ReactTypeEnums? reaction, CancellationToken cancellationToken = default)
+    {
+        var own = DbContext.Reactions.Where(x => x.PostId == articleId && x.UserId == userId);
+        if (reaction is null)
+        {
+            await own.ExecuteDeleteAsync(cancellationToken);
+            return;
+        }
+
+        // The date changes every time: MySQL does not count a row that keeps all its values as updated.
+        Task<int> ReplaceAsync() => own.ExecuteUpdateAsync(set => set
+            .SetProperty(x => x.ReactEnums, reaction)
+            .SetProperty(x => x.UpdatedAtUtc, DateTime.UtcNow), cancellationToken);
+        if (await ReplaceAsync() > 0) return;
+
+        DbContext.Reactions.Add(new Reactions { PostId = articleId, UserId = userId, ReactEnums = reaction });
+        try
+        {
+            await DbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // A second click was faster and inserted the row.
+            if (await ReplaceAsync() == 0) throw;
+        }
+    }
 
     /// <inheritdoc />
     public Task<bool> IsReportedAsync(int articleId, CancellationToken cancellationToken = default)

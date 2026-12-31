@@ -64,6 +64,15 @@ public sealed class ArticleController : ControllerBase
         return Ok(ApiResponse<string>.Ok("Xóa bài viết thành công", "Success"));
     }
 
+    /// <summary>Sets the user's reaction, for example "Like"; null removes it.</summary>
+    [HttpPut("reaction/{articleId:int}")]
+    public async Task<IActionResult> SetReaction(
+        [FromRoute] int articleId, [FromBody] RequestSetReaction request, [FromServices] ICommandHandler<SetArticleReactionCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new SetArticleReactionCommand(User.GetUserId(), articleId, request.Reaction), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     [HttpPost("comment/{articleId:int}")]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> CreateComment(

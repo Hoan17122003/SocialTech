@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.Constants;
 using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
@@ -50,19 +51,26 @@ public sealed class ArticleReadStore(AppDbContext db) : IArticleReadStore
             .FirstOrDefaultAsync(cancellationToken);
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<int, ReactTypeEnums>> GetReactionsAsync(int userId, IReadOnlyCollection<int> articleIds, CancellationToken cancellationToken = default)
+        => await db.Reactions
+            .Where(x => x.UserId == userId && articleIds.Contains(x.PostId) && x.ReactEnums != null)
+            .ToDictionaryAsync(x => x.PostId, x => x.ReactEnums!.Value, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<CommentRow>> GetCommentsAsync(int articleId, int viewerId, Paganation paganation, CancellationToken cancellationToken = default)
     {
         var page = Math.Max(paganation.Page, 1);
         var limit = paganation.Limit < 1 ? 10 : paganation.Limit;
         return await db.Comments
-            .Where(x => x.PostId == articleId && x.ParentCommentId == null
+            .Where(x => x.PostId == articleId
                         && (x.Status == CommentStatus.Published || x.Status == CommentStatus.Locked || x.AuthorId == viewerId))
-            .OrderByDescending(x => x.CreatedAtUtc)
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
             .Skip((page - 1) * limit)
             .Take(limit)
             .Select(x => new CommentRow(
                 x.Id, x.AuthorId, x.Author.DisplayName, x.Author.ProfileImageUrl, x.Body, x.CreatedAtUtc,
-                x.Attachments.OrderBy(a => a.Id).Select(a => a.FilePath).ToList()))
+                x.Attachments.OrderBy(a => a.Id).Select(a => a.FilePath).ToList(),
+                x.ParentComment!.Author.DisplayName))
             .ToListAsync(cancellationToken);
     }
 

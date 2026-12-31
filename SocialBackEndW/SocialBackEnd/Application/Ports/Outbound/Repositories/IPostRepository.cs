@@ -1,3 +1,4 @@
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Domain.Enums;
 
@@ -20,6 +21,9 @@ public interface IPostRepository : IRepository<Post>
     /// approved since, and that approval was not about the new text.
     /// </summary>
     void KeepPending(Post article);
+
+    /// <summary>Stores the user's only reaction to an article; null removes it. Runs immediately.</summary>
+    Task SetReactionAsync(int articleId, int userId, ReactTypeEnums? reaction, CancellationToken cancellationToken = default);
 
     Task<bool> IsReportedAsync(int articleId, CancellationToken cancellationToken = default);
 

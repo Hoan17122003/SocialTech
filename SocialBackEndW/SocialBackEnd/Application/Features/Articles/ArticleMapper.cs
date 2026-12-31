@@ -1,6 +1,7 @@
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Common.DTOs.Comment;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Common.Models.Article;
 using SocialBackEnd.Domain.Entities;
 
@@ -9,7 +10,7 @@ namespace SocialBackEnd.Application.Features.Articles;
 /// <summary>Turns rows into responses: adds temporary links and what depends on the viewer.</summary>
 public sealed class ArticleMapper(IEntityMediaStorageService media)
 {
-    public async Task<ArticleDetailModelView> ToViewAsync(ArticleRow row, int viewerId) => new()
+    public async Task<ArticleDetailModelView> ToViewAsync(ArticleRow row, int viewerId, ReactTypeEnums? myReaction) => new()
     {
         Id = row.Id,
         Title = row.Title,
@@ -21,7 +22,9 @@ public sealed class ArticleMapper(IEntityMediaStorageService media)
         PublicIdAuthor = row.AuthorPublicId,
         AvatarAuthor = await media.GetUrlAsync(row.AuthorAvatarKey),
         CountComment = row.CommentCount,
-        CountReact = row.ReactionCount,
+        // The list is cached for all users and can be older than the viewer's own reaction.
+        CountReact = myReaction is null ? row.ReactionCount : Math.Max(row.ReactionCount, 1),
+        MyReaction = myReaction,
         Status = row.Status.ToString()
     };
 
@@ -32,7 +35,8 @@ public sealed class ArticleMapper(IEntityMediaStorageService media)
         Content = row.Body,
         Attachments = await ToUrlsAsync(row.AttachmentKeys),
         IsPermissionEdit = row.AuthorId == viewerId,
-        CreateDate = row.CreatedAtUtc
+        CreateDate = row.CreatedAtUtc,
+        ReplyToName = row.ReplyToName
     };
 
     /// <summary>Answer to the author right after writing.</summary>

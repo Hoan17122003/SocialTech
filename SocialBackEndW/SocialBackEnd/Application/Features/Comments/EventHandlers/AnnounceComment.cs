@@ -36,7 +36,8 @@ public sealed class AnnounceComment(NotificationSender notifications, INotificat
             authorAvatarUrl = comment.CommentAuthorAvatarUrl,
             body = comment.CommentBody,
             attachments = Array.Empty<string>(),
-            createdAtUtc = comment.CreateDate
+            createdAtUtc = comment.CreateDate,
+            replyToName = comment.ParentCommentAuthorDisplayName
         }, cancellationToken);
     }
 }

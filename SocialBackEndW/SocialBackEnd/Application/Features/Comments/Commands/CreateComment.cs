@@ -26,14 +26,16 @@ public sealed class CreateCommentHandler(
 {
     /// <summary>Stores a comment or reply. Others see it, and are notified, after the content check.</summary>
     /// <exception cref="NotFoundException">The article or the parent comment does not exist.</exception>
+    /// <exception cref="ForbiddenException">The article is locked.</exception>
     /// <exception cref="ValidationException">Depth and parent contradict each other, or the parent belongs to another article.</exception>
     public async Task<CommentView> HandleAsync(CreateCommentCommand command, CancellationToken cancellationToken = default)
     {
         var request = command.Request;
         if (request.Depth > 0 != request.ParentCommentId is not null)
             throw new ValidationException("Depth và ParentCommentId không khớp nhau.");
-        if (await articles.FindAsync(command.ArticleId, command.UserId, cancellationToken) is null)
-            throw new NotFoundException("Bài viết không tồn tại.");
+        var article = await articles.FindAsync(command.ArticleId, command.UserId, cancellationToken)
+            ?? throw new NotFoundException("Bài viết không tồn tại.");
+        if (article.Status == PostStatus.Locked) throw new ForbiddenException("Bài viết đã bị khóa bình luận.");
         if (request.ParentCommentId is { } parentId)
         {
             var parent = await comments.GetByIdAsync(parentId, cancellationToken)

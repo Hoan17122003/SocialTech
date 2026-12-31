@@ -1,4 +1,5 @@
 using SocialBackEnd.Common.DTOs;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Domain.Enums;
 
@@ -16,7 +17,10 @@ public interface IArticleReadStore
     /// <summary>Returns one article if the viewer may see it.</summary>
     Task<ArticleRow?> FindAsync(int articleId, int viewerId, CancellationToken cancellationToken = default);
 
-    /// <summary>Returns top-level comments the viewer may see, newest first.</summary>
+    /// <summary>Returns the user's reactions to the given articles; articles without one are missing.</summary>
+    Task<IReadOnlyDictionary<int, ReactTypeEnums>> GetReactionsAsync(int userId, IReadOnlyCollection<int> articleIds, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns comments and replies the viewer may see, newest first.</summary>
     Task<IReadOnlyList<CommentRow>> GetCommentsAsync(int articleId, int viewerId, Paganation paganation, CancellationToken cancellationToken = default);
 
     /// <summary>Returns what followers are told about a visible article; image fields hold object keys.</summary>
@@ -37,6 +41,7 @@ public sealed record ArticleRow(
     List<string> AttachmentKeys, int CommentCount, int ReactionCount);
 
 public sealed record CommentRow(
-    int Id, int AuthorId, string AuthorName, string? AuthorAvatarKey, string Body, DateTime CreatedAtUtc, List<string> AttachmentKeys);
+    int Id, int AuthorId, string AuthorName, string? AuthorAvatarKey, string Body, DateTime CreatedAtUtc, List<string> AttachmentKeys,
+    string? ReplyToName);
 
 public sealed record ArticleAnnouncement(int AuthorId, NotificationArticleCreate Email);
