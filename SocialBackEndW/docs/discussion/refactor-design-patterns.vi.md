@@ -1,9 +1,9 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 15 chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 16 chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
-2. **Trước**: code cũ (trích từ commit `a1bb4e6`).
+2. **Trước**: code cũ (trích từ commit `a1bb4e6`; riêng bài 16 từ `5fc1b4e`).
 3. **Suy nghĩ**: vì sao đi tới cách sửa này, đã cân nhắc hướng nào khác.
 4. **Sau**: code đang chạy, kèm link file.
 5. **Đánh đổi**: cái giá phải trả, và khi nào không nên làm vậy.
@@ -29,6 +29,7 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [13](#bài-13) | Optimistic locking và Memento | Cuộc gọi chỉ chạy được trên một server |
 | [14](#bài-14) | Token bucket | Giới hạn tốc độ sai đối tượng |
 | [15](#bài-15) | Fitness function | Kiến trúc hỏng dần theo thời gian |
+| [16](#bài-16) | Quarantine, fail closed | Tệp tải lên có thể chứa virus |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -816,6 +817,107 @@ public void Inner_layers_do_not_depend_on_outer_ones()
 
 ---
 
+<a id="bài-16"></a>
+## Bài 16. Quét virus nền: cách ly trước, công bố sau
+
+**Vấn đề.** Người dùng tải tệp lên ở bốn chỗ: bài viết, bình luận, ảnh đại diện, ảnh chat. Không chỗ nào kiểm tra virus. Quét ngay trong request thì an toàn, nhưng người dùng phải chờ thêm, và máy quét hỏng thì không ai đăng được gì.
+
+**Trước**, trong `UpdateProfile`: ảnh vừa tải lên được dùng ngay.
+
+```csharp
+replacedImage = user.ProfileImageUrl;
+user.ProfileImageUrl = await media.SaveUserProfileImageAsync(user.Id, image, cancellationToken);
+```
+
+**Suy nghĩ.** Quét nền nghĩa là có một khoảng thời gian tệp đã lưu mà chưa biết sạch hay không. Câu hỏi quan trọng nhất là **ai thấy tệp trong khoảng đó**. Có hai cách:
+
+- *Hiện ngay, gỡ sau nếu nhiễm:* nhanh, nhưng người nhận có thể đã mở tệp.
+- *Cách ly (quarantine), hiện khi sạch:* chậm một chút, nhưng không ai khác nhận tệp chưa quét.
+
+Dự án chọn cách ly. Mỗi loại tệp dùng lại cơ chế ẩn phù hợp với nó:
+
+| Tệp | Đang quét thì ẩn nhờ | Khi sạch | Khi nhiễm |
+|---|---|---|---|
+| Bài viết, bình luận | Trạng thái `PendingReview` có sẵn ([bài 10](#bài-10)) | Sang bước kiểm duyệt AI | Từ chối cả bài, xóa tệp, báo lý do |
+| Ảnh đại diện | Ảnh cũ vẫn được dùng | Thay ảnh, xóa ảnh cũ | Giữ ảnh cũ, xóa tệp, báo người dùng |
+| Ảnh chat | Tin đến ngay, ảnh không có link | Gửi link qua SignalR | Ô ảnh ghi "bị chặn", xóa tệp |
+
+```mermaid
+flowchart LR
+    U[Người dùng] -->|tải lên| H[Handler]
+    H --> M[(MinIO<br/>chưa ai thấy)]
+    H -->|cùng transaction| O[(Outbox)]
+    H -->|trả lời ngay| U
+    O --> K[[Kafka<br/>làn Background]] --> E[Event handler]
+    E --> F[FileScanner]
+    F --> M
+    F --> V[IVirusScanner] -.-> C[ClamAV]
+    E -->|sạch| P[Công bố]
+    E -->|nhiễm| X[Xóa và báo]
+```
+
+**Sau, bước 1: port chỉ nói điều nghiệp vụ cần** ([IVirusScanner.cs](../../SocialBackEnd/Application/Ports/Outbound/IVirusScanner.cs)).
+
+```csharp
+/// <summary>Returns the name of the malware, or null when the file is clean.</summary>
+/// <exception cref="Exception">No verdict could be reached. The file must stay hidden and be scanned again.</exception>
+Task<string?> FindVirusAsync(Stream content, CancellationToken cancellationToken = default);
+```
+
+Có **ba** kết quả, không phải hai: sạch, nhiễm, và *không biết*. "Không biết" là exception, nên không ai lỡ tay coi nó là sạch. Nguyên tắc này gọi là *fail closed*.
+
+**Bước 2: adapter** ([ClamAvVirusScanner.cs](../../SocialBackEnd/Infrastructure/ClamAv/ClamAvVirusScanner.cs)). Giao thức `INSTREAM` của ClamAV chỉ gồm các khối "độ dài + dữ liệu", nên không cần thêm thư viện. Phần đáng đọc là cách hiểu câu trả lời: chỉ đúng chữ `OK` mới là sạch.
+
+```csharp
+if (reply == prefix + "OK") return null;
+return reply.StartsWith(prefix, StringComparison.Ordinal) && reply.EndsWith(found, StringComparison.Ordinal)
+    ? reply[prefix.Length..^found.Length]
+    : throw new InvalidOperationException($"ClamAV gave no verdict: \"{reply}\".");
+```
+
+Nếu viết "không chứa `FOUND` là sạch", một tệp quá lớn (ClamAV trả `size limit exceeded`) sẽ lọt qua.
+
+**Bước 3: chạy nền, và chịu được chạy lại** ([CheckProfileImage.cs](../../SocialBackEnd/Application/Features/Users/EventHandlers/CheckProfileImage.cs)).
+
+```csharp
+// A repeated event finds the image in use, or already deleted as infected.
+if (user is null || user.ProfileImageUrl == upload.ObjectKey || !await media.FileExistsAsync(upload.ObjectKey, cancellationToken)) return;
+```
+
+Không cần viết `BackgroundService` mới. Consumer Kafka làn Background ([bài 9](#bài-9)) đã là một `BackgroundService`, có sẵn thử lại, dead-letter và chạy được trên nhiều server.
+
+**Bước 4: ảnh chat, hai database không chung transaction.** Tin nhắn ở Cassandra, outbox ở MySQL. Phải chọn ghi bên nào trước, bằng câu hỏi "chết ở giữa thì sao?":
+
+- Ghi tin trước: tin có ảnh nhưng không có sự kiện quét, ảnh **bị ẩn mãi**.
+- Ghi sự kiện trước: có sự kiện nhưng không có tin, handler thử vài lần rồi bỏ. **Vô hại**, nên chọn cách này ([SendMessage.cs](../../SocialBackEnd/Application/Features/Chat/Commands/SendMessage.cs)).
+
+Trạng thái quét nằm ngay trong key lưu cùng tin: `unchecked:chat/1/a.png`, rồi thành `chat/1/a.png` hoặc `blocked:chat/1/a.png` ([ChatImageKey.cs](../../SocialBackEnd/Application/Features/Chat/ChatImageKey.cs)). Nhờ vậy không cần thêm cột, đọc một trang tin không tốn thêm truy vấn, và ảnh cũ tự động được coi là đã kiểm tra.
+
+**Bẫy tranh chấp.** Người gửi sửa chữ đúng lúc máy quét vừa xong. Nếu câu lệnh sửa ghi lại cả danh sách ảnh đã đọc từ trước, ảnh quay về "đang kiểm tra" mãi mãi. Vì vậy sửa chữ chỉ ghi chữ, quét ảnh chỉ ghi ảnh. Test `Edit_does_not_undo_a_scan_that_finished_meanwhile` giữ điều này.
+
+### Hai lỗi chỉ lộ ra khi chạy với dịch vụ thật
+
+Toàn bộ test đều xanh, nhưng chạy thử với MySQL và Cassandra thật thì gặp hai lỗi 500:
+
+| Lỗi | Nguyên nhân | Vì sao test không thấy |
+|---|---|---|
+| Bình luận có tệp không lưu được | Model cho `Attachments.PostId` để trống, nhưng bảng do migration tạo thì không | Test tạo bảng **từ model** (`EnsureCreated`), không chạy migration |
+| Tin nhắn chỉ có chữ không lưu được | Driver Cassandra không nhận `Unset` cho cột kiểu `list` | Test thay Cassandra bằng bộ nhớ |
+
+Bài học: bản thay thế (SQLite, bộ nhớ) chỉ kiểm tra được **logic của mình**, không kiểm tra được **giả định của mình về hệ thống khác**. Mỗi adapter cần ít nhất một test chạy với hệ thống thật. Giờ test MySQL chạy đúng các migration, và có [CassandraChatMessageStoreTests.cs](../../SocialBackEnd.Tests/CassandraChatMessageStoreTests.cs).
+
+**Đánh đổi.**
+
+- ClamAV tốn khoảng 1,1 GB RAM, và gấp đôi trong lúc nạp mẫu virus mới. Máy dev có thể đặt `VirusScan:Enabled=false`; khi đó **mọi tệp được coi là sạch**, nên không dùng ở môi trường thật.
+- ClamAV hỏng thì tệp nằm ẩn. Adapter chờ kết nối tối đa 1 phút, consumer thử 3 lần rồi đưa vào dead-letter. Trong lúc chờ, các việc khác ở làn Background cũng chậm theo, và sự kiện trong dead-letter phải phát lại bằng tay.
+- Bài nháp chưa được quét cho tới khi đăng. Trước đó giao diện chỉ hiện tệp cho tác giả.
+- Tệp được tải từ MinIO hai lần: để quét và để AI xem ảnh. Chấp nhận, vì đây là việc nền.
+- Quét virus chỉ tìm mẫu **đã biết**. Nó không thay cho kiểm tra loại tệp hay giới hạn dung lượng.
+
+**Keyword:** quarantine, fail closed, ClamAV INSTREAM, EICAR test file, dual write problem, test double
+
+---
+
 ## Các pattern có sẵn trong dự án, nên đọc thêm
 
 | Pattern | Ở đâu | Ý chính |
@@ -833,6 +935,7 @@ public void Inner_layers_do_not_depend_on_outer_ones()
 3. Relay chết ngay sau khi gửi Kafka, trước khi đánh dấu. Chuyện gì xảy ra với bài viết, với email? (Bài 6 và 8.)
 4. Đổi thứ tự `UseRateLimiter` và `UseAuthentication` thì hai người cùng công ty bị ảnh hưởng ra sao? (Bài 14.)
 5. Cache cả `isPermissionEdit` thì lỗi gì xảy ra? (Bài 12.)
+6. Vì sao `FindVirusAsync` ném exception khi ClamAV không trả lời, thay vì trả `null`? (Bài 16.)
 
 ## Thêm một use case mới, từng bước
 

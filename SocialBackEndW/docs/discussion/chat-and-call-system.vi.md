@@ -181,7 +181,8 @@ Biểu cảm ở bảng riêng `chat_message_reactions`, khóa gồm người d�
 
 - Server đọc **byte đầu của file** để biết loại ảnh, không tin phần mở rộng hay `Content-Type`.
 - Key có dạng `chat/{userId}/{guid}.png`. Server chỉ nhận key thuộc chính người gửi, nên không thể đính kèm ảnh của người khác để đọc trộm.
-- Người xem nhận **link có chữ ký, hết hạn sau 1 giờ**. Endpoint media công khai từ chối mọi đường dẫn bắt đầu bằng `chat/`.
+- Ảnh được **quét virus ở nền** sau khi gửi. Tin đến ngay, ô ảnh ghi "Đang kiểm tra ảnh…" cho cả hai bên. Quét xong, server gửi `chat.message.updated` kèm link, hoặc đánh dấu ảnh bị chặn. Xem [bài 16](refactor-design-patterns.vi.md#bài-16).
+- Với ảnh đã quét sạch, người xem nhận **link có chữ ký, hết hạn sau 1 giờ**. Endpoint media công khai từ chối mọi đường dẫn bắt đầu bằng `chat/`.
 
 *Hướng khác:* để trình duyệt tải thẳng lên MinIO bằng presigned PUT, giảm tải cho backend nhưng phải kiểm tra file sau khi tải lên. Nên đổi khi hỗ trợ file lớn hoặc video.
 
@@ -409,7 +410,7 @@ Mỗi thông báo giờ lưu loại (`Type`), bài viết (`PostId`) và bình l
    bash run.sh
    ```
 
-4. Lần đầu và sau mỗi lần có migration mới, cập nhật MySQL từ máy có .NET SDK. Phần chat và thông báo có ba migration: `AddUniqueCommunityChatConversation`, `AddUserBlocksAndCommunityMute`, `LinkNotificationsToSource`:
+4. Lần đầu và sau mỗi lần có migration mới, cập nhật MySQL từ máy có .NET SDK. Phần chat và thông báo có ba migration: `AddUniqueCommunityChatConversation`, `AddUserBlocksAndCommunityMute`, `LinkNotificationsToSource`. Bình luận có tệp cần `AllowAttachmentsWithoutPost`:
 
    ```bash
    cd SocialBackEnd && dotnet ef database update
@@ -455,18 +456,21 @@ Cần HTTPS (Caddy hoặc Nginx đứng trước) để dùng được micro và
 cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 ```
 
-108 test chạy handler và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Các test cần Redis thật (online, cuộc gọi, giới hạn tốc độ) và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
+125 test chạy handler và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Các test cần Redis thật (online, cuộc gọi, giới hạn tốc độ) và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`). Tương tự, `SOCIALTECH_TEST_CASSANDRA` (`127.0.0.1:9042`), `SOCIALTECH_TEST_CLAMAV` (`localhost:3310`) và `SOCIALTECH_TEST_MYSQL` bật các test chạy với server thật.
 
 | Phần | Đã kiểm tra bằng | Chưa kiểm tra |
 |---|---|---|
-| Nghiệp vụ backend | 108 test tự động | |
+| Nghiệp vụ backend | 125 test tự động | |
 | Online, đã xem trên hai server | Hai tiến trình backend, Redis 7.0.11 thật, có tắt đột ngột một server | Redis Cluster, nhiều nghìn kết nối |
 | Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc; 15 lần rời trang khi đang gọi | Firefox, Safari |
 | Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người, webhook khi tab sập và khi đổi tab | 20 người, mạng khác nhau, TURN |
 | Tìm kiếm | Elasticsearch 7.17.5 thật (một node), 100.000 tin | Cụm 3 node trong compose |
-| Lệnh Cassandra, MinIO, Kafka | | Chưa chạy với server thật |
+| Lệnh Cassandra | 3 test và một kịch bản gửi, sửa, xóa với server thật | Biểu cảm, đếm tin chưa đọc |
+| Kafka | Kịch bản quét virus với server thật | Cụm nhiều node |
+| Quét virus | ClamAV thật, tệp mẫu EICAR trong bài viết, bình luận, ảnh đại diện; ảnh sạch trong chat | Ảnh chat nhiễm virus chỉ có test với máy quét giả |
+| MinIO | Dùng bản thay thế tương thích S3 | MinIO thật |
 | Docker | `docker compose config`, tên image, `npm ci` cho Linux (chạy thử) | Chưa build image, chưa chạy trên Ubuntu |
-| Migration | Chạy cả 21 file trên MySQL 8.0.45 trống | Database đang có dữ liệu |
+| Migration | Chạy toàn bộ trên MySQL trống | Database đang có dữ liệu |
 
 ### Checklist khi có đủ dịch vụ
 

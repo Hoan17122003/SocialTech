@@ -18,6 +18,7 @@ flowchart LR
     API <--> KA[[Kafka]]
     API --> GE[Gemini]
     API --> SM[SMTP]
+    API --> AV[ClamAV<br/>quét virus]
 ```
 
 | Kho | Giữ gì | Vì sao |
@@ -51,7 +52,7 @@ flowchart LR
     end
     D["Domain<br/>Entity và quy tắc"]
     subgraph OUT["Adapter ra (Infrastructure)"]
-        R[MySQL, Redis, Cassandra,<br/>MinIO, Kafka, Gemini, SMTP]
+        R[MySQL, Redis, Cassandra,<br/>MinIO, Kafka, Gemini, SMTP, ClamAV]
     end
     C & H & K & W --> PI
     F --> D
@@ -136,6 +137,8 @@ flowchart LR
 | `NotifyFollowers` | Mỗi 100 người theo dõi (gửi thẳng) | `NotifyFollowers` | Background |
 | `CommentSubmitted` | Viết hoặc sửa bình luận | `ReviewComment` | Background |
 | `CommentCreated` | Bình luận mới được duyệt | `AnnounceComment` | Fast |
+| `ProfileImageUploaded` | Đổi ảnh đại diện | `CheckProfileImage` | Background |
+| `ChatImagesSent` | Gửi tin có ảnh (ghi outbox **trước** khi ghi tin vào Cassandra) | `CheckChatImages` | Background |
 | `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdatePreviewAndSearch` | Fast |
 
 Tên trong bảng bỏ hậu tố `IntegrationEvent`.
@@ -172,6 +175,7 @@ Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 - Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
 - Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
 - Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả.
+- Ảnh đại diện mới chỉ thay ảnh cũ sau khi quét virus xong. Ảnh nhiễm bị xóa và người dùng nhận thông báo.
 
 ### 5.3 Bài viết, kiểm duyệt và bảng tin
 
@@ -183,6 +187,7 @@ sequenceDiagram
     participant H as CreateArticle
     participant DB as MySQL
     participant R as ReviewArticle
+    participant V as ClamAV
     participant G as Gemini
     participant S as SplitFollowers
     participant N as NotifyFollowers
@@ -191,7 +196,8 @@ sequenceDiagram
     H->>DB: bài PendingReview và ArticleSubmitted
     H-->>U: "đang kiểm duyệt"
     DB-->>R: qua outbox và Kafka
-    R->>G: kiểm tra chữ và ảnh
+    R->>V: quét mọi tệp
+    R->>G: kiểm tra chữ và ảnh, nếu không có virus
     R->>DB: Published và ArticleCreated, nếu bài chưa bị sửa
     DB-->>S: qua outbox và Kafka
     S-->>N: mỗi message 100 người
@@ -210,13 +216,14 @@ flowchart LR
 - Trang sau gọi với `before=<id bài cuối>`; `page=2` trả lỗi 400.
 - Cache chỉ chứa phần chung. Quyền sửa và bài đang chờ duyệt được tính riêng cho người xem.
 - `Moderation:Enabled=false` tắt kiểm duyệt, dùng cho máy không có khóa Gemini.
-- Video chưa được kiểm tra nội dung.
+- Video được quét virus, nhưng chưa được kiểm tra nội dung.
+- Có tệp nhiễm thì cả bài bị từ chối, tệp bị xóa, và Gemini không được gọi.
 
 ### 5.4 Bình luận
 
 Code: [Features/Comments](../../SocialBackEnd/Application/Features/Comments/)
 
-Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết định, `AnnounceComment` báo cho tác giả bài, người được trả lời và những ai đang mở bài. Chỉ chữ được kiểm tra, ảnh thì chưa. Sửa bình luận sẽ kiểm duyệt lại, nhưng không thông báo lần nữa.
+Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết định, `AnnounceComment` báo cho tác giả bài, người được trả lời và những ai đang mở bài. Mọi tệp đính kèm được quét virus; AI chỉ kiểm tra chữ, chưa kiểm tra nội dung ảnh. Sửa bình luận sẽ kiểm duyệt lại, nhưng không thông báo lần nữa.
 
 ### 5.5 Thông báo
 
@@ -243,6 +250,7 @@ flowchart LR
 
 - Người nhận thấy tin ngay sau khi Cassandra ghi xong. Preview và tìm kiếm cập nhật sau.
 - Chat **không** dùng outbox, vì tin nhắn ở Cassandra không chung transaction với MySQL. Server chết đột ngột có thể làm thiếu vài preview, nhưng không mất tin nhắn đã ghi.
+- Ảnh được quét virus ở nền. Tin đến ngay, còn ảnh hiện "Đang kiểm tra" cho tới khi `CheckChatImages` gửi `chat.message.updated`.
 - `ChatMessageDelivery` dùng chung cho tin của người dùng và nhật ký cuộc gọi.
 
 ### 5.7 Gọi thoại và video
@@ -266,6 +274,15 @@ flowchart LR
 ### 5.8 Cache cho quản trị
 
 [CacheController.cs](../../SocialBackEnd/Presentation/Controllers/CacheController.cs) đọc và xóa cache trực tiếp, chỉ dành cho `Role_Admin`.
+
+### 5.9 Quét virus cho tệp tải lên
+
+Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanner.cs), [Infrastructure/ClamAv](../../SocialBackEnd/Infrastructure/ClamAv/). Lý do và đánh đổi: [bài 16](../discussion/refactor-design-patterns.vi.md#bài-16)
+
+- Mọi tệp được lưu ở trạng thái ẩn, quét ở làn Background, rồi mới hiện cho người khác.
+- Máy quét không trả lời rõ ràng thì tệp **tiếp tục bị ẩn**. Sau 3 lần thử, sự kiện vào dead-letter.
+- `VirusScan:Enabled=false` coi mọi tệp là sạch, chỉ dùng cho máy dev không chạy ClamAV.
+- Cổng của ClamAV chỉ mở cho chính máy đó, vì nó không có mật khẩu.
 
 ## 6. Chạy nhiều server
 
