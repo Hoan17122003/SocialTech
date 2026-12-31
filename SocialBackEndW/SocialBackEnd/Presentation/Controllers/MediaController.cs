@@ -1,10 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Minio;
 using Minio.DataModel.Args;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 
 namespace SocialBackEnd.Presentation.Controllers;
 
+// One page can show dozens of pictures; counting them would block normal reading.
+[DisableRateLimiting]
 [ApiController]
 [Route("media")]
 public sealed class MediaController : ControllerBase
