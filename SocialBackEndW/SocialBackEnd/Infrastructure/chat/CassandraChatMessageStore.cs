@@ -38,7 +38,7 @@ public sealed class CassandraChatMessageStore : IChatMessageStore
             OrUnset(message.ClientMessageId),
             OrUnset(message.ReplyToMessageId),
             OrUnset(message.ReplyToSentAtUtc),
-            message.AttachmentKeys.Count > 0 ? message.AttachmentKeys : Unset.Value,
+            message.AttachmentKeys,
             OrUnset(message.EditedAtUtc),
             OrUnset(message.DeletedAtUtc),
             message.State.ToString());
