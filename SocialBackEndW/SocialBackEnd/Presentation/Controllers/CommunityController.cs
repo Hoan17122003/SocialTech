@@ -80,6 +80,15 @@ public sealed class CommunityController : ControllerBase
         return Ok(ApiResponse<bool>.Ok(true));
     }
 
+    /// <summary>Takes the article out of the community; it stays with its author.</summary>
+    [HttpDelete("{communityId:int}/articles/{articleId:int}")]
+    public async Task<IActionResult> RemoveArticle(
+        [FromRoute] int communityId, [FromRoute] int articleId, [FromServices] ICommandHandler<RemoveArticleCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new RemoveArticleCommand(User.GetUserId(), communityId, articleId), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     [HttpPut("{communityId:int}/membership")]
     public Task<IActionResult> Join(
         [FromRoute] int communityId, [FromServices] ICommandHandler<SetMembershipCommand, Unit> handler, CancellationToken cancellationToken)

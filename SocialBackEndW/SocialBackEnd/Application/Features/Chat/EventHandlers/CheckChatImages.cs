@@ -22,6 +22,8 @@ public sealed class CheckChatImages(
     /// <exception cref="NotFoundException">The message is not stored yet; the consumer tries again.</exception>
     public override async Task HandleAsync(ChatImagesSentIntegrationEvent sent, CancellationToken cancellationToken)
     {
+        // PurgeChat deletes the images of a deleted conversation.
+        if (!await conversations.ExistsAsync(sent.ConversationKey, cancellationToken)) return;
         var message = await FindAsync();
         var keys = message.AttachmentKeys.Where(ChatImageKey.IsUnchecked).Select(ChatImageKey.ToObjectKey).ToList();
         if (keys.Count == 0) return;

@@ -19,6 +19,7 @@ using SocialBackEnd.Application.Ports.Outbound.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Moderation;
 using SocialBackEnd.Application.Ports.Outbound.Notifications;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
+using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Application.Ports.Outbound.Security;
 using SocialBackEnd.Application.Ports.Outbound.UoW;
 using SocialBackEnd.Common.Events;
@@ -104,6 +105,7 @@ public sealed class ContentTestContext : IDisposable
             .AddScoped<IPostRepository, PostRepository>()
             .AddScoped<ICommunityRepository, CommunityRepository>()
             .AddScoped<ICommunityMembershipRepository, CommunityMembershipRepository>()
+            .AddScoped<IChatConversationRepository, ChatConversationRepository>()
             .AddScoped<ICommentRepository, CommentRepository>()
             .AddScoped<IAttachmentRepository, AttachmentRepository>()
             .AddScoped<INotificationRepository, NotificationRepository>()
@@ -121,6 +123,7 @@ public sealed class ContentTestContext : IDisposable
             .AddSingleton(Substitute.For<ILoginAttemptLimiter>())
             .AddSingleton(Realtime)
             .AddSingleton<IChatMessageStore>(ChatMessages)
+            .AddSingleton(Substitute.For<IChatSearchIndex>())
             .AddSingleton(files)
             .AddSingleton<IVirusScanner>(Scanner)
             .AddSingleton<IOnceGuard, InMemoryOnceGuard>()

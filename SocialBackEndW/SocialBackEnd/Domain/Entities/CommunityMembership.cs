@@ -63,6 +63,15 @@ public class CommunityMembership : EntityBase
         Role = decision == MemberDecision.Promote ? CommunityMemberRole.Moderator : CommunityMemberRole.Member;
     }
 
+    /// <summary>A manager removes articles of members and their own; the owner removes all.</summary>
+    /// <param name="author">Null when the author never joined.</param>
+    /// <exception cref="ForbiddenException">A moderator decided about the owner or another moderator.</exception>
+    public void EnsureMayRemoveArticleOf(CommunityMembership? author)
+    {
+        if (Role != CommunityMemberRole.Owner && author is not null && author.UserId != UserId && author.Role != CommunityMemberRole.Member)
+            throw new ForbiddenException("Chỉ chủ cộng đồng mới gỡ được bài của người quản lý.");
+    }
+
     /// <summary>Makes a member the owner. The former owner stays as moderator.</summary>
     /// <exception cref="ForbiddenException">This is not the owner.</exception>
     /// <exception cref="ValidationException">The heir is the owner already.</exception>

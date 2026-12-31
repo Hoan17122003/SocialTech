@@ -266,6 +266,10 @@ public sealed class ChatConversationRepository
             .ToListAsync(cancellationToken);
 
     /// <inheritdoc />
+    public Task<bool> ExistsAsync(Guid conversationKey, CancellationToken cancellationToken = default)
+        => DbContext.ChatConversations.AnyAsync(x => x.ConversationKey == conversationKey, cancellationToken);
+
+    /// <inheritdoc />
     public Task ReplaceLastPreviewAsync(Guid conversationKey, DateTime sentAtUtc, string preview, CancellationToken cancellationToken = default)
         => DbContext.ChatConversations
             .Where(x => x.ConversationKey == conversationKey && x.LastMessageAtUtc == sentAtUtc)

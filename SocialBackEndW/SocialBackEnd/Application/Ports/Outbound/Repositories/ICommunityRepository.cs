@@ -13,6 +13,11 @@ public interface ICommunityRepository : IRepository<Community>
     Task<Community?> GetWithRulesAsync(int communityId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Takes an article out of the community. It stays with its author, but one of a private community is hidden. Needs a transaction.
+    /// </summary>
+    Task RemoveArticleAsync(int communityId, int articleId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes the community with its memberships and chat. Its articles stay with their authors, but those of a private one are hidden.
     /// Needs a transaction.
     /// </summary>

@@ -265,6 +265,19 @@ public sealed class ChatTests : IDisposable
         await _context.Files.Received(1).DeleteAsync(image, Arg.Any<CancellationToken>());
     }
 
+    /// <summary>Images whose conversation was deleted before the scan are left to the clean-up, instead of failing until the dead-letter queue.</summary>
+    [Fact]
+    public async Task Images_of_a_deleted_conversation_are_not_scanned()
+    {
+        var key = await _context.OpenDirectAsync();
+        await _context.Chat.SendMessageAsync(1, new SendMessageRequest { ConversationKey = key, AttachmentKeys = [$"chat/1/{new string('a', 32)}.png"] });
+        _context.Db.ChatConversations.RemoveRange(_context.Db.ChatConversations);
+        await _context.Db.SaveChangesAsync();
+        _context.Messages.Rows.Clear();
+
+        await _context.ScanImagesAsync();
+    }
+
     /// <summary>Unread counts other people's messages only and returns to zero after reading.</summary>
     [Fact]
     public async Task Unread_count_resets_after_reading()

@@ -47,20 +47,36 @@ public sealed class CommunityRepository : RepositoryBase<Community>, ICommunityR
         => DbContext.Communities.Include(x => x.Rules).FirstOrDefaultAsync(x => x.Id == communityId, cancellationToken);
 
     /// <inheritdoc />
+    public Task RemoveArticleAsync(int communityId, int articleId, CancellationToken cancellationToken = default)
+        => ReleaseAsync(DbContext.Posts.Where(x => x.Id == articleId && x.CommunityId == communityId), communityId, cancellationToken);
+
+    /// <summary>
+    /// Takes articles out of their community, which makes them public. Those written for members only go back to their authors instead.
+    /// </summary>
+    private async Task ReleaseAsync(IQueryable<Post> articles, int communityId, CancellationToken cancellationToken)
+    {
+        // Asked separately, because the MySQL provider cannot translate an update with a join.
+        if (await DbContext.Communities.AnyAsync(x => x.Id == communityId && x.Visibility == CommunityVisibility.Private, cancellationToken))
+        {
+            await articles.Where(x => x.Status == PostStatus.Published || x.Status == PostStatus.PendingReview)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, PostStatus.HiddenByAuthor), cancellationToken);
+            // Hidden, a locked article could be edited and published again. This way only an appeal leads back.
+            await articles.Where(x => x.Status == PostStatus.Locked)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.Status, PostStatus.RemovedByModerator)
+                    .SetProperty(x => x.IsDecidedByModerator, true), cancellationToken);
+        }
+
+        await articles.ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task<List<Guid>> DeleteAsync(int communityId, CancellationToken cancellationToken = default)
     {
         // Locks the row: a new article waits here and then fails, instead of slipping in between the next steps.
         await DbContext.Communities.Where(x => x.Id == communityId)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.UpdatedAtUtc, DateTime.UtcNow), cancellationToken);
-        // Without its community an article is public. Written for members only, it goes back to its author instead.
-        // Asked separately, because the MySQL provider cannot translate an update with a join.
-        if (await DbContext.Communities.AnyAsync(x => x.Id == communityId && x.Visibility == CommunityVisibility.Private, cancellationToken))
-            await DbContext.Posts
-                .Where(x => x.CommunityId == communityId
-                            && (x.Status == PostStatus.Published || x.Status == PostStatus.Locked || x.Status == PostStatus.PendingReview))
-                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, PostStatus.HiddenByAuthor), cancellationToken);
-        await DbContext.Posts.Where(x => x.CommunityId == communityId)
-            .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
+        await ReleaseAsync(DbContext.Posts.Where(x => x.CommunityId == communityId), communityId, cancellationToken);
         await DbContext.ContentReports.Where(x => x.CommunityId == communityId)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.CommunityId, (int?)null), cancellationToken);
         var chats = await DbContext.ChatConversations.Where(x => x.CommunityId == communityId).Select(x => x.ConversationKey).ToListAsync(cancellationToken);

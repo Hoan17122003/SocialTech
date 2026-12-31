@@ -11,6 +11,9 @@ public interface IChatConversationRepository : IRepository<ChatConversation>
         Guid ConversationKey,
         CancellationToken cancellationToken = default);
         
+    /// <summary>False once the conversation was deleted, also while its messages are still stored elsewhere.</summary>
+    Task<bool> ExistsAsync(Guid conversationKey, CancellationToken cancellationToken = default);
+
     /// <summary>Loads a conversation for reading. Its participants contain only the given user, also after they left.</summary>
     Task<ChatConversation?> GetForMemberAsync(Guid conversationKey, int userId, CancellationToken cancellationToken = default);
 

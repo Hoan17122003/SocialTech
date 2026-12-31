@@ -327,6 +327,99 @@ public sealed class CommunityTests : IDisposable
         await CreateAsync("Dev");
     }
 
+    /// <summary>A message whose sender was checked just before the deletion is stored after the clean-up. Nobody could ever delete it.</summary>
+    [Fact]
+    public async Task Message_sent_during_deletion_is_cleaned_up()
+    {
+        var id = await CreateAsync("Dev");
+        _context.Query(db => { db.ChatConversations.Add(ChatConversation.CreateCommunity(id, 1, "Dev")); return db.SaveChanges(); });
+        var chat = _context.Query(db => db.ChatConversations.Single().ConversationKey);
+        var early = ChatMessage.Create(chat, 1, "bình thường");
+        await _context.ChatMessages.AppendAsync(early);
+        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(early));
+        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(early));
+        await _context.DeliverAsync();
+        Assert.Single(_context.ChatMessages.Rows);
+        await _context.Publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
+
+        await DeleteAsync(1, id);
+        await _context.DeliverAsync();
+        _context.Publisher.ClearReceivedCalls();
+        var late = ChatMessage.Create(chat, 1, "đến muộn", attachmentKeys: ["unchecked:chat/1/b.png"]);
+        await _context.ChatMessages.AppendAsync(late);
+        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(late));
+        await _context.DeliverAsync();
+
+        Assert.Empty(_context.ChatMessages.Rows);
+        await _context.Publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
+        await _context.Media.Received().DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.SequenceEqual(new[] { "chat/1/b.png" })));
+        await _context.Publisher.Received(1).PublishStoredAsync(nameof(ChatSearchCleanupIntegrationEvent), Arg.Any<string>(), Arg.Is<string>(x => x.Contains(chat.ToString())), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>Removed from the community, the article still belongs to its author. Members-only text does not become public by that.</summary>
+    [Theory]
+    [InlineData(false, PostStatus.Published, PostStatus.Published)]
+    [InlineData(true, PostStatus.Published, PostStatus.HiddenByAuthor)]
+    // A lock must not be escaped through a community of one's own: a hidden article could be edited and published again.
+    [InlineData(false, PostStatus.Locked, PostStatus.Locked)]
+    [InlineData(true, PostStatus.Locked, PostStatus.RemovedByModerator)]
+    public async Task Managers_remove_articles(bool isPrivate, PostStatus before, PostStatus after)
+    {
+        var id = await CreateAsync("Dev", isPrivate: isPrivate);
+        await JoinAsync(id, 2);
+        var articleId = await PostAsync(2, id);
+        var kept = await PostAsync(2, id, "Ở lại");
+        await _context.DeliverAsync();
+        _context.Query(db => { db.Posts.Single(x => x.Id == articleId).Status = before; return db.SaveChanges(); });
+
+        await RemoveArticleAsync(1, id, articleId);
+
+        Assert.Equal((null, after, after == PostStatus.RemovedByModerator), _context.Query(db => db.Posts.Where(x => x.Id == articleId).AsEnumerable().Select(x => (x.CommunityId, x.Status, x.IsDecidedByModerator)).Single()));
+        Assert.Equal((id, PostStatus.Published), _context.Query(db => db.Posts.Where(x => x.Id == kept).AsEnumerable().Select(x => (x.CommunityId, x.Status)).Single()));
+        Assert.Equal("Bài viết \"Bài\" đã được gỡ khỏi cộng đồng \"Dev\"." + (isPrivate ? " Bài hiện chỉ bạn xem được." : ""), Told(2)[^1]);
+        await Assert.ThrowsAsync<NotFoundException>(() => RemoveArticleAsync(1, id, articleId));
+    }
+
+    /// <summary>Moderators decide about articles of members only, and nobody about articles elsewhere or not yet published.</summary>
+    [Fact]
+    public async Task Who_may_remove_articles()
+    {
+        var id = await CreateAsync("Dev");
+        var other = await CreateAsync("Khác");
+        foreach (var user in new[] { 2, 3, 4 }) await JoinAsync(id, user);
+        await DecideAsync(id, 2, MemberDecision.Promote);
+        await DecideAsync(id, 3, MemberDecision.Promote);
+        var byOwner = await PostAsync(1, id);
+        var byModerator = await PostAsync(3, id);
+        var byMember = await PostAsync(4, id);
+        var elsewhere = await PostAsync(1, other);
+        var own = await PostAsync(2, id);
+        await _context.DeliverAsync();
+        var draft = await PostAsync(4, id, "Nháp", PostStatus.Draft);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => RemoveArticleAsync(4, id, own));
+        await Assert.ThrowsAsync<ForbiddenException>(() => RemoveArticleAsync(2, id, byOwner));
+        await Assert.ThrowsAsync<ForbiddenException>(() => RemoveArticleAsync(2, id, byModerator));
+        await Assert.ThrowsAsync<NotFoundException>(() => RemoveArticleAsync(1, id, elsewhere));
+        await Assert.ThrowsAsync<NotFoundException>(() => RemoveArticleAsync(1, id, draft));
+
+        var told = Told(2).Count;
+        await RemoveArticleAsync(2, id, own);
+        Assert.Equal(told, Told(2).Count);
+        await RemoveArticleAsync(1, id, byModerator);
+        // Whoever left has no role that protects them.
+        await SetMemberAsync(4, id, false);
+        await RemoveArticleAsync(2, id, byMember);
+    }
+
+    private Task<Unit> RemoveArticleAsync(int userId, int id, int articleId) => _context.SendAsync<RemoveArticleCommand, Unit>(new(userId, id, articleId));
+
+    private async Task JoinAsync(int id, int userId)
+    {
+        await SetMemberAsync(userId, id);
+        if ((await GetAsync(userId, id)).IsPending) await DecideAsync(id, userId, MemberDecision.Accept);
+    }
+
     /// <summary>Everything about other people is the owner's business only.</summary>
     [Fact]
     public async Task Only_the_owner_manages()
