@@ -1,7 +1,7 @@
 import { NewComposer } from '@/features/articles/components/news/news-composer';
 
-function NewsPage() {
-    return <NewComposer />;
-}
+export default async function NewsPage({ searchParams }: { searchParams: Promise<{ text?: string | string[] }> }) {
+    const { text } = await searchParams;
 
-export default NewsPage;
+    return <NewComposer searchText={typeof text === 'string' ? text.trim() : ''} />;
+}

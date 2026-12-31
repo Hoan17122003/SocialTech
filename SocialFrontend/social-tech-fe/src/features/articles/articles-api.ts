@@ -3,11 +3,14 @@ import { httpClient } from '@/shared/api/http-client';
 import {
     ResponseGetNewsPaper,
     type ArticleDetailResponse,
+    type ArticleListKind,
     type CreateArticleRequest,
     type UpdateArticleRequest,
+    type RequestGetNewsPaper,
     type RequestWriteComment,
     type CommentsOfArticleResponse,
     type CommentView,
+    type Reaction,
 } from './contracts';
 import { toQueryString } from '@/common/utils/query-string';
 import { PaganationRequest } from '@/common/contract/CommonContract';
@@ -26,13 +29,19 @@ export const articlesApi = {
     remove(articleId: number) {
         return httpClient.delete(`/api/Article/delete/${articleId}`);
     },
-    news(requestGetNewPapers: PaganationRequest) {
-        const query = toQueryString({
-            'paganation.page': requestGetNewPapers.page,
-            'paganation.limit': requestGetNewPapers.limit,
-        });
+    news({ limit, before }: RequestGetNewsPaper) {
+        const query = toQueryString({ 'paganation.limit': limit, before });
 
         return httpClient.get<ResponseGetNewsPaper>(`/api/Article/news${query}`);
+    },
+    list(kind: ArticleListKind, params: RequestGetNewsPaper & { author?: string; text?: string; community?: number }) {
+        return httpClient.get<ResponseGetNewsPaper>(`/api/Article/list/${kind}${toQueryString(params)}`);
+    },
+    setSaved(articleId: number, isSaved: boolean) {
+        const path = `/api/Article/saved/${articleId}`;
+        return isSaved
+            ? httpClient.put(path, undefined, { showGlobalLoading: false })
+            : httpClient.delete(path, { showGlobalLoading: false });
     },
     getComments(articleId: number, paganation: PaganationRequest) {
         const query = toQueryString({
@@ -40,7 +49,9 @@ export const articlesApi = {
             'paganation.limit': paganation.limit,
         });
 
-        return httpClient.get<CommentsOfArticleResponse>(`/api/Article/comment/${articleId}${query}`);
+        return httpClient.get<CommentsOfArticleResponse>(`/api/Article/comment/${articleId}${query}`, {
+            showGlobalLoading: false,
+        });
     },
     comment(articleId: number, payload: RequestWriteComment) {
         const depth = payload.depth ?? (payload.parentCommentId ? 1 : 0);
@@ -60,11 +71,12 @@ export const articlesApi = {
 
         return httpClient.post<ApiResponse<CommentView>>(`/api/Article/comment/${articleId}`, objectToFormData(data));
     },
-    react(articleId: number, reaction: string) {
-        return httpClient.post('/api/Article/react', {
-            ID: articleId,
-            React: reaction,
-        });
+    updateComment(commentId: number, body: string) {
+        return httpClient.put<ApiResponse<CommentView>>(`/api/Article/comment/${commentId}`, objectToFormData({ body }));
+    },
+    /** Null removes the reaction. */
+    react(articleId: number, reaction: Reaction | null) {
+        return httpClient.put(`/api/Article/reaction/${articleId}`, { reaction }, { showGlobalLoading: false });
     },
 };
 

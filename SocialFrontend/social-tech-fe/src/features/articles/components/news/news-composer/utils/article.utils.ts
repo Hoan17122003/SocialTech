@@ -27,7 +27,3 @@ export function getImageAttachments(article: BasicArticle) {
 export function getFileAttachments(article: BasicArticle) {
     return (article.attachments || []).filter((attachment) => !isImageUrl(attachment));
 }
-
-export function getStableMetric(articleId: number, base: number, range: number) {
-    return base + Math.abs(articleId * 37) % range;
-}

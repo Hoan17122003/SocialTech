@@ -1,5 +1,7 @@
 ﻿# Minio Upload Flow (SocialBackEnd)
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Cách tải tệp lên và quét virus hiện tại: [backend-architecture, mục 5.9](backend-architecture.vi.md#59-quét-virus-cho-tệp-tải-lên) và [bài 16](refactor-design-patterns.vi.md#bài-16).
+
 Tài liệu này mô tả **luồng upload file lên Minio** trong project `SocialBackEnd` theo kiến trúc hiện tại (Ports/Adapters + DI + Options pattern).
 
 Mục tiêu:

@@ -82,7 +82,14 @@ public static class EnvFileConfigurationExtensions
             ["Minio:MinioLocation"] = normalizedBucketLocation,
             ["Minio:UseSSL"] = minioUseSslRaw,
             ["Elasticsearch:Username"] = GetEnvironmentVariable("Elasticsearch__UsernameElasticsearch", "ELASTICSEARCH_USERNAME"),
-            ["Elasticsearch:Password"] = GetEnvironmentVariable("Elasticsearch__PasswordElasticsearch", "ELASTICSEARCH_PASSWORD")
+            ["Elasticsearch:Password"] = GetEnvironmentVariable("Elasticsearch__PasswordElasticsearch", "ELASTICSEARCH_PASSWORD"),
+            ["LiveKit:Url"] = GetEnvironmentVariable("LiveKit__Url", "LIVEKIT_URL"),
+            ["LiveKit:ApiKey"] = GetEnvironmentVariable("LiveKit__ApiKey", "LIVEKIT_API_KEY"),
+            ["LiveKit:ApiSecret"] = GetEnvironmentVariable("LiveKit__ApiSecret", "LIVEKIT_API_SECRET"),
+            ["Gemini:Model"] = GetEnvironmentVariable("Gemini__Model", "GEMINI_MODEL"),
+            ["Gemini:TimeoutSeconds"] = GetEnvironmentVariable("Gemini__TimeoutSeconds", "GEMINI_TIMEOUT_SECONDS"),
+            ["Gemini:SystemInstruction"] = GetEnvironmentVariable("Gemini__SystemInstruction", "GEMINI_SYSTEM_INSTRUCTION"),
+            ["Gemini:QuotaCooldownMinutes"] = GetEnvironmentVariable("Gemini__QuotaCooldownMinutes", "GEMINI_QUOTA_COOLDOWN_MINUTES"),
         };
 
         AddArrayOverride(overrides, "Gemini:ApiKeys", GetEnvironmentVariable("Gemini__ApiKeys", "GEMINI_API_KEYS"));

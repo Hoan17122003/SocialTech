@@ -1,5 +1,9 @@
-﻿namespace SocialBackEnd.Common.Enum
+﻿using System.Text.Json.Serialization;
+
+namespace SocialBackEnd.Common.Enum
 {
+    // By name in JSON, so the order here is no contract with the clients.
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum ReactTypeEnums
     {
         Like,

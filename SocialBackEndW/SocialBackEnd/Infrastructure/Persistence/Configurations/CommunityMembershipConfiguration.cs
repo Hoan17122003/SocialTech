@@ -12,11 +12,15 @@ public sealed class CommunityMembershipConfiguration : IEntityTypeConfiguration<
 
         builder.HasKey(x => x.Id);
 
+        // Role and status are checked on every update, so that "leave" cannot overwrite a ban of the same moment,
+        // and two handovers cannot make two owners.
         builder.Property(x => x.Role)
+            .IsConcurrencyToken()
             .HasConversion<int>()
             .IsRequired();
 
         builder.Property(x => x.Status)
+            .IsConcurrencyToken()
             .HasConversion<int>()
             .IsRequired();
 

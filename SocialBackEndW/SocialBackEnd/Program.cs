@@ -1,12 +1,13 @@
+using SocialBackEnd.Infrastructure.Monitoring;
 using SocialBackEnd.DependencyInjection;
 using SocialBackEnd.Infrastructure.Configuration;
 using SocialBackEnd.Infrastructure.Security;
+using SocialBackEnd.Presentation.Extensions;
 using SocialBackEnd.Presentation.Middlewares;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.OpenApi.Models;
 using Minio;
 using SocialBackEnd.Infrastructure.Notifications.Internal;
-using Microsoft.AspNetCore.RateLimiting;
 using SocialBackEnd.Infrastructure.chat;
 using SocialBackEnd.Infrastructure.Elasticsearch;
 
@@ -29,7 +30,8 @@ public class Program
             options.AddPolicy("FrontendDev", policy =>
             {
                 policy
-                    .WithOrigins("http://localhost:3000", "https://localhost:3000")
+                    .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+                        ?? ["http://localhost:3000", "https://localhost:3000"])
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials();
@@ -68,20 +70,7 @@ public class Program
         });
         builder.Services.AddServiceDependencies(builder.Configuration);
         builder.Services.AddRepositoryDependencies(builder.Configuration);
-        // cấu hình rate limit cho API, giới hạn số lượng request tối đa trong một khoảng thời gian nhất định.
-        builder.Services.AddRateLimiter(options =>
-        {
-            options.AddFixedWindowLimiter("api",
-                limiterOptions =>
-                {
-                    limiterOptions.PermitLimit = 100; // Số lượng request tối đa trong một window
-                    limiterOptions.Window = TimeSpan.FromMinutes(1); // Thời gian của một window
-                    limiterOptions.QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst; // Xử lý request theo thứ tự đến
-                    limiterOptions.QueueLimit = 0; // Không cho phép xếp hàng, trả về lỗi ngay khi vượt quá giới hạn
-                }
-            );
-        });
-
+        builder.Services.AddApiRateLimit();
 
         // Gom toàn bộ cấu hình authentication/authorization vào một extension
         // để Program.cs gọn hơn và phần security tập trung ở Infrastructure/Security.
@@ -96,6 +85,9 @@ public class Program
 
         // Build tạo ra ứng dụng hoàn chỉnh từ toàn bộ cấu hình ở trên.
         var app = builder.Build();
+
+        // First, so that everything after it sees the visitor's real address.
+        app.UseKnownProxies(app.Configuration);
 
         // tạo hub cho signalR
         app.MapHub<NotificationHub>("/notificationHub");
@@ -127,9 +119,12 @@ public class Program
         // - app.UseAuthorization()
         app.UseCors("FrontendDev");
         app.UseSecurityConfiguration();
+        // After authentication, because the limit counts per user.
+        app.UseRateLimiter();
 
         // Map controller endpoints vào request pipeline.
-        app.MapControllers();
+        app.MapDependencyHealthChecks();
+        app.MapControllers().RequireRateLimiting(RateLimitExtensions.ApiPolicy);
 
         app.Run();
     }

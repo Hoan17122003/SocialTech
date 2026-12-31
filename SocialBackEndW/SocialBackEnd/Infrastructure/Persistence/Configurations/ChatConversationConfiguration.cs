@@ -47,7 +47,10 @@ public sealed class ChatConversationConfiguration : IEntityTypeConfiguration<Cha
         builder.HasIndex(x => new { x.DirectUserLowId, x.DirectUserHighId })
             .IsUnique();
 
-        builder.HasIndex(x => x.CommunityId);
+        // One conversation per community; NULLs (direct/group) are not compared by a unique index.
+        builder.HasIndex(x => x.CommunityId)
+            .IsUnique()
+            .HasDatabaseName("UX_ChatConversations_CommunityId");
 
         builder.HasMany(x => x.Participants)
             .WithOne(x => x.Conversation)

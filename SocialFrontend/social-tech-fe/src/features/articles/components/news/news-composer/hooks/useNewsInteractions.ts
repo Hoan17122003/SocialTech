@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
+import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
-import type { BasicArticle } from '@/features/articles/contracts';
+import type { BasicArticle, Reaction } from '@/features/articles/contracts';
+import { communitiesApi } from '@/features/communities/communities-api';
 import { getArticleCategory } from '../utils/article.utils';
 
 type Options = {
-    isDemoMode: boolean;
     setArticles: React.Dispatch<React.SetStateAction<BasicArticle[]>>;
 };
 
-export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
+export function useNewsInteractions({ setArticles }: Options) {
     const [openMenuArticleId, setOpenMenuArticleId] = useState<number | null>(null);
-    const [savedArticleIds, setSavedArticleIds] = useState<number[]>([]);
+    const [reportArticleId, setReportArticleId] = useState<number | null>(null);
     const [hiddenArticleIds, setHiddenArticleIds] = useState<number[]>([]);
-    const [reactionByArticleId, setReactionByArticleId] = useState<Record<number, string>>({});
     const [commentArticleId, setCommentArticleId] = useState<number | null>(null);
-    const [commentDraftByArticleId, setCommentDraftByArticleId] = useState<Record<number, string>>({});
-    const [commentingArticleId, setCommentingArticleId] = useState<number | null>(null);
     const [deletingArticleId, setDeletingArticleId] = useState<number | null>(null);
     const [openReactionArticleId, setOpenReactionArticleId] = useState<number | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
@@ -62,33 +60,21 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         reactionCloseTimerRef.current = window.setTimeout(() => setOpenReactionArticleId(null), 260);
     };
 
-    const selectReaction = async (articleId: number, reaction: string) => {
+    /** Shows the choice at once and takes it back if the server refuses it. Null removes the reaction. */
+    const selectReaction = async (article: BasicArticle, reaction: Reaction | null) => {
         if (reactionCloseTimerRef.current) window.clearTimeout(reactionCloseTimerRef.current);
-        setReactionByArticleId((current) => ({ ...current, [articleId]: reaction }));
         setOpenReactionArticleId(null);
-        if (!isDemoMode) {
-            try {
-                await articlesApi.react(articleId, reaction);
-            } catch (err) {
-                console.error('Failed to send reaction to API:', err);
-            }
-        }
-    };
-
-    const clearArticleReaction = async (articleId: number) => {
-        if (reactionCloseTimerRef.current) window.clearTimeout(reactionCloseTimerRef.current);
-        setReactionByArticleId((current) => {
-            const next = { ...current };
-            delete next[articleId];
-            return next;
-        });
-        setOpenReactionArticleId(null);
-        if (!isDemoMode) {
-            try {
-                await articlesApi.react(articleId, '');
-            } catch (err) {
-                console.error('Failed to clear reaction via API:', err);
-            }
+        const show = (myReaction: Reaction | null, countReact: number) =>
+            setArticles((current) =>
+                current.map((item) => (item.id === article.id ? { ...item, myReaction, countReact } : item)),
+            );
+        show(reaction, article.countReact - (article.myReaction ? 1 : 0) + (reaction ? 1 : 0));
+        try {
+            await articlesApi.react(article.id, reaction);
+        } catch (err) {
+            console.error('Failed to save the reaction:', err);
+            show(article.myReaction, article.countReact);
+            showNotice('Không thể lưu cảm xúc. Vui lòng thử lại.');
         }
     };
 
@@ -98,10 +84,20 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2600);
     };
 
-    const toggleSaveArticle = (articleId: number) => {
-        setSavedArticleIds((current) => current.includes(articleId) ? current.filter((id) => id !== articleId) : [...current, articleId]);
+    /** Shows the choice at once and takes it back if the server refuses it. */
+    const toggleSaveArticle = async (article: BasicArticle) => {
         setOpenMenuArticleId(null);
-        showNotice(savedArticleIds.includes(articleId) ? 'Đã bỏ lưu bài viết.' : 'Đã lưu bài viết vào danh sách.');
+        const show = (isSaved: boolean) =>
+            setArticles((current) => current.map((item) => (item.id === article.id ? { ...item, isSaved } : item)));
+        show(!article.isSaved);
+        try {
+            await articlesApi.setSaved(article.id, !article.isSaved);
+            showNotice(article.isSaved ? 'Đã bỏ lưu bài viết.' : 'Đã lưu. Xem lại ở mục "Đã lưu".');
+        } catch (err) {
+            console.error('Failed to save the article:', err);
+            show(article.isSaved);
+            showNotice('Không thể lưu bài viết. Vui lòng thử lại.');
+        }
     };
 
     const hideSimilarArticle = (article: BasicArticle) => {
@@ -110,45 +106,54 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         showNotice(`Đã ẩn bớt bài tương tự "${getArticleCategory(article)}".`);
     };
 
-    const deleteArticle = async (article: BasicArticle) => {
+    /** Asks first, then takes the article off the list once the server has done it. */
+    const removeArticle = async (article: BasicArticle, question: string, remove: () => Promise<unknown>, done: string) => {
         setOpenMenuArticleId(null);
-        if (!article.isPermissionEdit || !window.confirm('Bạn có chắc muốn xóa bài viết này?')) return;
+        if (!window.confirm(question)) return;
         setDeletingArticleId(article.id);
         try {
-            if (!isDemoMode) await articlesApi.remove(article.id);
+            await remove();
             setArticles((current) => current.filter((item) => item.id !== article.id));
-            showNotice('Đã xóa bài viết.');
+            showNotice(done);
         } catch (err) {
-            console.error('Failed to delete article:', err);
-            showNotice('Không thể xóa bài viết. Vui lòng thử lại.');
+            console.error('Failed to remove article:', err);
+            showNotice(err instanceof ApiError ? err.message : 'Không thể thực hiện. Vui lòng thử lại.');
         } finally {
             setDeletingArticleId(null);
         }
     };
 
-    const submitComment = async (event: React.FormEvent<HTMLFormElement>, article: BasicArticle) => {
-        event.preventDefault();
-        const draft = (commentDraftByArticleId[article.id] || '').trim();
-        if (!draft || commentingArticleId) return;
-        setCommentingArticleId(article.id);
-        try {
-            if (!isDemoMode) {
-                await articlesApi.comment(article.id, {
-                    body: draft,
-                    status: 1,
-                    depth: 0,
-                    attachments: [],
-                });
-            }
-            setCommentDraftByArticleId((current) => ({ ...current, [article.id]: '' }));
-            showNotice('Đã gửi bình luận.');
-        } catch (err) {
-            console.error('Failed to comment article:', err);
-            showNotice('Không thể gửi bình luận. Vui lòng thử lại.');
-        } finally {
-            setCommentingArticleId(null);
-        }
+    const deleteArticle = (article: BasicArticle) =>
+        removeArticle(article, 'Bạn có chắc muốn xóa bài viết này?', () => articlesApi.remove(article.id), 'Đã xóa bài viết.');
+
+    const removeFromCommunity = async (article: BasicArticle) => {
+        const { communityId } = article;
+        if (!communityId) return;
+        await removeArticle(
+            article,
+            `Gỡ bài "${article.title}" khỏi cộng đồng? Bài vẫn thuộc về tác giả và họ sẽ được thông báo.`,
+            () => communitiesApi.removeArticle(communityId, article.id),
+            'Đã gỡ bài khỏi cộng đồng.',
+        );
     };
 
-    return { openMenuArticleId, savedArticleIds, hiddenArticleIds, reactionByArticleId, commentArticleId, commentDraftByArticleId, commentingArticleId, deletingArticleId, openReactionArticleId, notice, setOpenMenuArticleId, setReactionByArticleId, setOpenReactionArticleId, setCommentArticleId, setCommentDraftByArticleId, openReactionPicker, scheduleCloseReactionPicker, selectReaction, clearArticleReaction, toggleSaveArticle, hideSimilarArticle, deleteArticle, submitComment };
+    return {
+        openMenuArticleId,
+        reportArticleId,
+        setReportArticleId,
+        hiddenArticleIds,
+        commentArticleId,
+        deletingArticleId,
+        openReactionArticleId,
+        notice,
+        setOpenMenuArticleId,
+        setCommentArticleId,
+        openReactionPicker,
+        scheduleCloseReactionPicker,
+        selectReaction,
+        toggleSaveArticle,
+        hideSimilarArticle,
+        deleteArticle,
+        removeFromCommunity,
+    };
 }

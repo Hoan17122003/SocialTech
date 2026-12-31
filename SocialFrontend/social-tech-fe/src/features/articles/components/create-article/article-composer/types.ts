@@ -39,6 +39,7 @@ export type AttachmentPreview = {
 export type ArticleComposerProps = {
     mode: string;
     titlePage: string;
+    communityId?: string;
 };
 
 export type MarkdownImageProps = {

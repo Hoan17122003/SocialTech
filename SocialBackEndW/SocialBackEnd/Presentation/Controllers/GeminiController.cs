@@ -1,27 +1,21 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using SocialBackEnd.Application.Ports.Inbound.web;
+using SocialBackEnd.Application.Abstractions;
 using SocialBackEnd.Common.DTOs.Ai;
 using SocialBackEnd.Common.Models;
 
 namespace SocialBackEnd.Presentation.Controllers;
 
+// Every answer costs quota.
+[Authorize]
 [Route("api/ai/gemini")]
 [ApiController]
 public sealed class GeminiController : ControllerBase
 {
-    private readonly IGeminiPort _geminiPort;
-
-    public GeminiController(IGeminiPort geminiPort)
-    {
-        _geminiPort = geminiPort ?? throw new ArgumentNullException(nameof(geminiPort));
-    }
-
     [HttpPost("generate")]
     public async Task<IActionResult> Generate(
         [FromBody] GeminiGenerateRequest request,
+        [FromServices] ICommandHandler<GeminiGenerateRequest, GeminiGenerateResponse> handler,
         CancellationToken cancellationToken)
-    {
-        var result = await _geminiPort.GenerateAsync(request, cancellationToken);
-        return Ok(ApiResponse<GeminiGenerateResponse>.Ok(result));
-    }
+        => Ok(ApiResponse<GeminiGenerateResponse>.Ok(await handler.HandleAsync(request, cancellationToken)));
 }

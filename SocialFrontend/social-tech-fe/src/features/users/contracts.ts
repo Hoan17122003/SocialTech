@@ -18,19 +18,32 @@ export type UserProfile = {
     recentPosts: UserRecentPost[];
     postCounts: number;
     isPermissionEdit: boolean;
+    /** The viewer follows this person. */
+    isFollowing: boolean;
+    /** The viewer asked to follow this private account and has no answer yet. */
+    isFollowRequested: boolean;
+    /** This person follows the viewer. */
+    isFollower: boolean;
 };
 
 export type UpdateUserRequest = {
     displayName?: string;
-    password?: string;
     bio?: string;
     profileImageUrl?: File;
+    isPrivateAccount?: boolean;
 };
 
-export type FollowerUser = {
-    userId: number;
+export type FollowState = 'None' | 'Following' | 'Requested';
+
+export type ChangePasswordRequest = {
+    currentPassword: string;
+    newPassword: string;
+};
+
+export type UserSummary = {
+    publicId: string;
     displayName: string;
-    profileImageUrl: string;
+    avatar: string | null;
 };
 export type ForgotPasswordRequest = {
     email: string
@@ -42,4 +55,4 @@ export type ResetForgotPasswordRequest = {
 };
 
 export type UserProfileResponse = ApiResponse<UserProfile>;
-export type FollowersResponse = ApiResponse<FollowerUser[]>;
+export type UsersResponse = ApiResponse<UserSummary[]>;

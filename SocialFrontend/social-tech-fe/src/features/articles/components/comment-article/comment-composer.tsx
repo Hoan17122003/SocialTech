@@ -11,9 +11,11 @@ type Props = {
     onSubmit: (payload: RequestWriteComment) => Promise<void> | void;
     authorAvatar?: string | null;
     authorName?: string;
+    replyToName?: string;
+    onCancelReply: () => void;
 };
 
-function CommentComposer({ onSubmit, authorAvatar, authorName }: Props) {
+function CommentComposer({ onSubmit, authorAvatar, authorName, replyToName, onCancelReply }: Props) {
     const [body, setBody] = useState<string>('');
     const [attachments, setAttachments] = useState<File[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -27,13 +29,15 @@ function CommentComposer({ onSubmit, authorAvatar, authorName }: Props) {
     async function handleSubmit(e?: React.FormEvent) {
         e?.preventDefault();
         if (!body.trim()) return;
-        const payload: RequestWriteComment = { body: body.trim(), status: 1, attachments };
+        const payload: RequestWriteComment = { body: body.trim(), attachments };
 
         try {
             setIsSubmitting(true);
             await onSubmit(payload);
             setBody('');
             setAttachments([]);
+        } catch {
+            // The page shows the reason; the text stays here for another try.
         } finally {
             setIsSubmitting(false);
         }
@@ -46,6 +50,12 @@ function CommentComposer({ onSubmit, authorAvatar, authorName }: Props) {
             </div>
 
             <form className="flex-1" onSubmit={handleSubmit}>
+                {replyToName && (
+                    <p className="mb-2 flex items-center gap-2 text-xs text-[var(--muted)]">
+                        Đang trả lời {replyToName}
+                        <button type="button" onClick={onCancelReply} className="font-bold text-rose-500">Hủy</button>
+                    </p>
+                )}
                 <Textarea placeholder="Viết bình luận..." value={body} onChange={(e) => setBody(e.target.value)} />
 
                 <div className="mt-3 flex items-center justify-between">
@@ -55,7 +65,7 @@ function CommentComposer({ onSubmit, authorAvatar, authorName }: Props) {
                     </div>
 
                     <div className="flex items-center gap-3">
-                        <Button type="button" variant="ghost" className="px-4 py-2" onClick={() => { setBody(''); setAttachments([]); }} disabled={isSubmitting}>Hủy</Button>
+                        <Button type="button" variant="ghost" className="px-4 py-2" onClick={() => { setBody(''); setAttachments([]); onCancelReply(); }} disabled={isSubmitting}>Hủy</Button>
                         <Button type="submit" disabled={isSubmitting || !body.trim()}>{isSubmitting ? 'Đang gửi...' : 'Gửi bình luận'}</Button>
                     </div>
                 </div>

@@ -63,12 +63,25 @@ public sealed class GlobalExceptionMiddleware
             ConflicException conflicException => (
                 HttpStatusCode.Conflict,
                 ApiResponse<object>.Fail(conflicException.Message)),
+            TooManyRequestsException tooManyRequestsException => (
+                HttpStatusCode.TooManyRequests,
+                ApiResponse<object>.Fail(tooManyRequestsException.Message)),
+            UnauthorizedException unauthorizedException => (
+                HttpStatusCode.Unauthorized,
+                ApiResponse<object>.Fail(unauthorizedException.Message)),
+            ForbiddenException forbiddenException => (
+                HttpStatusCode.Forbidden,
+                ApiResponse<object>.Fail(forbiddenException.Message)),
             UnauthorizedAccessException unauthorizedAccessException => (
                 HttpStatusCode.Forbidden,
                 ApiResponse<object>.Fail(unauthorizedAccessException.Message)),
             ArgumentException argumentException => (
                 HttpStatusCode.BadRequest,
                 ApiResponse<object>.Fail(argumentException.Message)),
+            // Its message names our servers, so it stays in the log.
+            ServiceUnavailableException => (
+                HttpStatusCode.ServiceUnavailable,
+                ApiResponse<object>.Fail("Chức năng này đang tạm gián đoạn. Vui lòng thử lại sau.")),
             AppException appException => (
                 HttpStatusCode.BadRequest,
                 ApiResponse<object>.Fail(appException.Message)),

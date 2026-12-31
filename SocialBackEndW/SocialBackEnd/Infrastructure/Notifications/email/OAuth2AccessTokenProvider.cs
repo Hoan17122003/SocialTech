@@ -9,21 +9,50 @@ public sealed class OAuth2AccessTokenProvider : IEmailAccessTokenProvider
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly HttpClient _httpClient;
+    // Refreshed early, so a token cannot expire between here and the mail server.
+    private static readonly TimeSpan ExpiryMargin = TimeSpan.FromMinutes(1);
+
+    private readonly IHttpClientFactory _httpClients;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private string? _token;
+    private DateTime _validUntilUtc;
     private readonly SmtpOptions _smtpOptions;
     private readonly ILogger<OAuth2AccessTokenProvider> _logger;
 
     public OAuth2AccessTokenProvider(
-        HttpClient httpClient,
+        IHttpClientFactory httpClients,
         IOptions<SmtpOptions> smtpOptions,
         ILogger<OAuth2AccessTokenProvider> logger)
     {
-        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _httpClients = httpClients ?? throw new ArgumentNullException(nameof(httpClients));
         _smtpOptions = smtpOptions?.Value ?? throw new ArgumentNullException(nameof(smtpOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>Returns the current token and asks for a new one only when it is about to expire.</summary>
     public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
+    {
+        // One request even when several connections open at once.
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_token is null || DateTime.UtcNow >= _validUntilUtc)
+            {
+                var response = await RequestTokenAsync(cancellationToken);
+                _token = response.AccessToken;
+                // Without a lifetime in the answer the token counts as expired, so it is used only once.
+                _validUntilUtc = DateTime.UtcNow.AddSeconds(response.ExpiresIn) - ExpiryMargin;
+            }
+
+            return _token;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<OAuth2TokenResponse> RequestTokenAsync(CancellationToken cancellationToken)
     {
         var oauthOptions = _smtpOptions.OAuth2;
 
@@ -46,7 +75,8 @@ public sealed class OAuth2AccessTokenProvider : IEmailAccessTokenProvider
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var httpClient = _httpClients.CreateClient();
+        using var response = await httpClient.SendAsync(request, cancellationToken);
         var payload = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -63,9 +93,10 @@ public sealed class OAuth2AccessTokenProvider : IEmailAccessTokenProvider
             throw new InvalidOperationException("OAuth2 token response did not contain an access token.");
         }
 
-        return tokenResponse.AccessToken;
+        return tokenResponse;
     }
 
     private sealed record OAuth2TokenResponse(
-        [property: JsonPropertyName("access_token")] string AccessToken);
+        [property: JsonPropertyName("access_token")] string AccessToken,
+        [property: JsonPropertyName("expires_in")] int ExpiresIn);
 }

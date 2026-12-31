@@ -6,14 +6,16 @@ import type { ArticleFormState, AttachmentPreview } from '../types';
 import { getSubmissionAttachments } from '../utils/attachment.utils';
 
 type UseArticleFormOptions = {
+    /** Chosen at the start, when the page was opened from a community. */
+    communityId: string;
     attachmentPreviews: AttachmentPreview[];
     resetAttachments: () => void;
     onReset?: () => void;
     onSubmitted?: () => void;
 };
 
-export function useArticleForm({ attachmentPreviews, resetAttachments, onReset, onSubmitted }: UseArticleFormOptions) {
-    const [form, setForm] = useState<ArticleFormState>(initialState);
+export function useArticleForm({ communityId, attachmentPreviews, resetAttachments, onReset, onSubmitted }: UseArticleFormOptions) {
+    const [form, setForm] = useState<ArticleFormState>({ ...initialState, comunityId: communityId });
     const [status, setStatus] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -44,7 +46,11 @@ export function useArticleForm({ attachmentPreviews, resetAttachments, onReset, 
                 articleStatus: form.articleStatus,
                 attachments: getSubmissionAttachments(attachmentPreviews, form.content),
             });
-            setStatus('Da goi tao bai viet thanh cong. Noi dung markdown duoc gui nhu text thong thuong.');
+            setStatus(
+                form.articleStatus === 'Draft'
+                    ? 'Đã lưu bản nháp.'
+                    : 'Đã gửi bài viết. Mọi người sẽ thấy bài sau khi hệ thống kiểm duyệt xong.',
+            );
             resetAttachments();
             setForm(initialState);
             onSubmitted?.();

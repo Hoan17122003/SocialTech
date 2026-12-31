@@ -25,8 +25,9 @@ namespace SocialBackEnd.Infrastructure.Persistence.Configurations
                 .IsRequired(false)
                 .HasDefaultValue(null);
 
-            builder.Property(x => x.ReactTypeId)
-                .IsRequired(true);
+            // One reaction per person, also when two requests arrive at once.
+            builder.HasIndex(x => new { x.PostId, x.UserId })
+                .IsUnique();
 
             // // Ràng buộc CHECK: đảm bảo cả 3 cột phải khác null
             // builder.HasCheckConstraint(

@@ -11,6 +11,6 @@ public class Reactions : EntityBase
     public int PostId { get; set; }
     public Post Post { get; set; } = null!;
     public ReactTypeEnums? ReactEnums { get; set; } = null!;
-    public int ReactTypeId { get; set; }
+    public int? ReactTypeId { get; set; }
     public ReactType? React { get; set; }
 }

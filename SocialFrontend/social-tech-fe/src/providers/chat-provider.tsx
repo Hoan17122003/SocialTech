@@ -3,711 +3,620 @@
 import type { ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { HubConnection } from '@microsoft/signalr';
-import { createChatHubConnection } from '@/shared/api/realtime-client';
-import { useAuth } from '@/providers/auth-provider';
+import { usePathname, useRouter } from 'next/navigation';
+import { APP_ROUTES } from '@/common/constants/app-routes';
+import { ApiError } from '@/common/types/api';
 import { getDateTimestamp } from '@/common/utils/format-date';
-import { chatApi } from '@/features/chat/chat-api';
-import type {
-    ChatConversationSummary,
-    ChatConversationType,
-    ChatMessage,
-    ChatSendResult,
-    SendCommunityMessageRequest,
-    SendDirectMessageRequest,
-    DetailUserFollow,
-} from '@/features/chat/contracts';
 import { getUserIdFromToken } from '@/common/utils/get-user-id-from-token';
+import { chatApi, getChatError } from '@/features/chat/chat-api';
+import {
+    addMessage,
+    appendConversations,
+    applyChange,
+    applyOwnRead,
+    applyReaction,
+    bumpInbox,
+    prependOlder,
+    replaceWithLatest,
+    updateInboxPreview,
+} from '@/features/chat/chat-state';
+import type { ChatMember, ChatMessage, Conversation } from '@/features/chat/contracts';
+import { MESSAGE_KIND } from '@/features/chat/contracts';
+import { useAuth } from '@/providers/auth-provider';
+import { createChatHubConnection } from '@/shared/api/realtime-client';
+import { tokenStorage } from '@/shared/api/token-storage';
 
-type DraftConversationInfo = {
-    // Guid PublicId của user nhận tin, không phải id nội bộ (int)
-    targetPublicId: string;
-    displayName: string;
-    avatarUrl: string;
+const PAGE_SIZE = 50;
+const INBOX_PAGE_SIZE = 50;
+const MAX_OPEN_BOXES = 3;
+const TYPING_VISIBLE_MS = 4000;
+const TYPING_INTERVAL_MS = 3000;
+const RECONNECT_DELAY_MS = 5000;
+
+export type MessageDraft = { content: string; files: File[]; replyTo: ChatMessage | null };
+type PendingMessage = MessageDraft & {
+    conversationKey: string;
+    clientMessageId: string;
+    previewUrls: string[];
+    attachmentKeys?: string[];
 };
 
-type ChatContextType = {
-    isConnected: boolean;
-    inbox: ChatConversationSummary[];
-    isLoadingInbox: boolean;
+type ChatState = {
+    userId: string | null;
+    inbox: Conversation[];
+    isInboxLoaded: boolean;
+    hasMoreInbox: boolean;
     messages: Record<string, ChatMessage[]>;
-    isLoadingMessages: Record<string, boolean>;
-    openChatBoxes: string[];
-    draftConversations: Record<string, DraftConversationInfo>;
-    activeChatBoxKey: string | null;
-    openChat: (conversationKey: string) => Promise<void>;
-    openDirectChatWithUser: (targetPublicId: string, displayName: string, avatarUrl: string) => Promise<void>;
-    closeChat: (conversationKey: string) => void;
-    sendMessage: (key: string, content: string) => Promise<void>;
-    loadMessages: (conversationKey: string) => Promise<void>;
-    refreshInbox: () => Promise<ChatConversationSummary[]>;
-    searchCandidates: (query: string) => Promise<DetailUserFollow[]>;
-    editMessage: (conversationKey: string, messageId: string, newContent: string) => Promise<void>;
-    deleteMessage: (conversationKey: string, messageId: string) => Promise<void>;
-    setNickName: (conversationKey: string, nickName: string, userIdTarget?: number | null) => Promise<void>;
+    hasOlder: Record<string, boolean>;
+    members: Record<string, ChatMember[]>;
+    typing: Record<string, Record<string, { name: string; until: number }>>;
+    openBoxes: string[];
 };
 
-const ChatContext = createContext<ChatContextType | undefined>(undefined);
+const emptyState: ChatState = {
+    userId: null,
+    inbox: [],
+    isInboxLoaded: false,
+    hasMoreInbox: false,
+    messages: {},
+    hasOlder: {},
+    members: {},
+    typing: {},
+    openBoxes: [],
+};
 
-function normalizeConversation(raw: any): ChatConversationSummary {
-    const rawType = (raw.conversationType ?? '').toLowerCase();
-    const isDirect = raw.kind === 1 || raw.kind === 'Direct' || rawType === 'direct';
+type ChatContextType = Omit<ChatState, 'userId'> & {
+    currentUserId: string | null;
+    connection: HubConnection | null;
+    isConnected: boolean;
+    invoke: <T>(method: string, ...args: unknown[]) => Promise<T>;
+    refreshInbox: () => Promise<void>;
+    loadMoreInbox: () => Promise<void>;
+    ensureConversation: (conversationKey: string) => Promise<void>;
+    openChat: (conversationKey: string) => void;
+    openDirect: (publicId: string) => Promise<void>;
+    closeChat: (conversationKey: string) => void;
+    watchConversation: (conversationKey: string) => () => void;
+    loadConversation: (conversationKey: string) => Promise<void>;
+    loadOlder: (conversationKey: string) => Promise<ChatMessage[]>;
+    sendMessage: (conversationKey: string, draft: MessageDraft) => void;
+    retryMessage: (clientMessageId: string) => void;
+    discardMessage: (message: ChatMessage) => void;
+    markRead: (conversationKey: string, readUpToUtc: string) => void;
+    notifyTyping: (conversationKey: string) => void;
+};
 
-    const isCommunity =
-        raw.kind === 2 ||
-        raw.kind === 'Community' ||
-        rawType === 'community' ||
-        (Boolean(raw.communityId) && !isDirect);
+const ChatContext = createContext<ChatContextType | null>(null);
 
-    let conversationType: ChatConversationType = 'Direct';
-    if (isCommunity) {
-        conversationType = 'Community';
-    } else if (isDirect) {
-        conversationType = 'Direct';
-    }
-
-    const nickName = raw.nickName || raw.nickname || null;
-    // Sửa theo yêu cầu:
-    // Nếu Kind là Direct thì sẽ lấy Title bằng NickName luôn (nếu có), fallback về raw.title hoặc 'Cá nhân'.
-    // Còn nếu Group hay Community thì vẫn lấy bình thường theo raw.title (fallback về 'Nhóm').
-    const title = isDirect ? nickName || raw.title || 'Cá nhân' : raw.title || (isCommunity ? 'Nhóm' : null);
-    const publicTargetUserID = raw.otherPublicUserId ?? raw.publicTargetUserID ?? raw.PublicTargetUserID ?? raw.targetPublicId ?? null;
-    const communityId = raw.communityId ?? raw.CommunityId ?? null;
-
-    return {
-        conversationKey: raw.conversationKey,
-        conversationType,
-        publicTargetUserID,
-        communityId,
-        title,
-        nickName,
-        lastMessagePreview: raw.lastMessagePreview,
-        lastMessageAtUtc: raw.lastMessageAtUtc,
-    };
+/** Changes one conversation's loaded messages; conversations that were never opened stay unloaded. */
+function patchMessages(state: ChatState, key: string, change: (messages: ChatMessage[]) => ChatMessage[]): ChatState {
+    const messages = state.messages[key];
+    return messages ? { ...state, messages: { ...state.messages, [key]: change(messages) } } : state;
 }
 
-function sortInbox(items: ChatConversationSummary[]) {
-    return [...items].sort((left, right) => {
-        const leftTime = getDateTimestamp(left.lastMessageAtUtc);
-        const rightTime = getDateTimestamp(right.lastMessageAtUtc);
-        return rightTime - leftTime;
-    });
-}
-
-function upsertConversation(items: ChatConversationSummary[], nextItem: ChatConversationSummary) {
-    const nextItems = [nextItem, ...items.filter((item) => item.conversationKey !== nextItem.conversationKey)];
-    return sortInbox(nextItems);
-}
-
-function appendUniqueMessage(items: ChatMessage[], nextItem: ChatMessage) {
-    const nextItems = [...items.filter((item) => item.messageId !== nextItem.messageId), nextItem];
-    return nextItems.sort((left, right) => getDateTimestamp(left.sentAtUtc) - getDateTimestamp(right.sentAtUtc));
-}
-
+/** Owns the hub connection and all chat data shared by the page, the floating boxes and the header. */
 export function ChatProvider({ children }: { children: ReactNode }) {
     const { accessToken, isHydrated } = useAuth();
-    const connectionRef = useRef<HubConnection | null>(null);
-    const wasConnectedRef = useRef(false);
-    const hasDroppedRef = useRef(false);
-    const wasEverConnectedRef = useRef(false);
+    const router = useRouter();
+    const pathname = usePathname();
+    const currentUserId = useMemo(() => getUserIdFromToken(accessToken), [accessToken]);
+
+    const [state, setState] = useState<ChatState>(emptyState);
+    const [connection, setConnection] = useState<HubConnection | null>(null);
     const [isConnected, setIsConnected] = useState(false);
-    const [inbox, setInbox] = useState<ChatConversationSummary[]>([]);
-    const [isLoadingInbox, setIsLoadingInbox] = useState(false);
-    const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({});
-    const [isLoadingMessages, setIsLoadingMessages] = useState<Record<string, boolean>>({});
-    const [openChatBoxes, setOpenChatBoxes] = useState<string[]>([]);
-    const [draftConversations, setDraftConversations] = useState<Record<string, DraftConversationInfo>>({});
-    const [activeChatBoxKey, setActiveChatBoxKey] = useState<string | null>(null);
+    const connectionRef = useRef<HubConnection | null>(null);
+    const stateRef = useRef(state);
+    const pendingRef = useRef(new Map<string, PendingMessage>());
+    const watchedRef = useRef(new Map<string, number>());
+    const inboxRequestRef = useRef(0);
+    const inboxPagesRef = useRef(1);
+    const lastTypingRef = useRef(0);
 
-    // 1. Tự động thiết lập kết nối SignalR Hub khi người dùng đã đăng nhập (accessToken khả dụng)
-    useEffect(() => {
-        if (!isHydrated || !accessToken) {
-            connectionRef.current = null;
-            return;
-        }
-
-        // Tạo đối tượng kết nối SignalR đến /chatHub
-        const connection = createChatHubConnection();
-        connectionRef.current = connection;
-        const currentUserId = getUserIdFromToken(accessToken); // THÊM
-        let isDisposed = false;
-        let hasStarted = false;
-        // THÊM: đồng bộ isConnected với trạng thái thật của SignalR
-        connection.onreconnecting(() => {
-            if (!isDisposed) setIsConnected(false);
-        });
-        connection.onreconnected(() => {
-            if (!isDisposed) setIsConnected(true);
-        });
-        connection.onclose(() => {
-            if (!isDisposed) setIsConnected(false);
-        });
-
-        // Xử lý sự kiện nhận tin nhắn mới từ bất kỳ cuộc hội thoại nào đang tham gia
-        const handleMessageCreated = (payload: ChatMessage) => {
-            setMessages((current) => {
-                const currentMsgs = current[payload.conversationKey] ?? [];
-                return {
-                    ...current,
-                    [payload.conversationKey]: appendUniqueMessage(currentMsgs, payload),
-                };
-            });
-        };
-
-        // Xử lý sự kiện cuộc hội thoại được cập nhật (ví dụ: có tin nhắn mới thì đẩy hội thoại lên đầu inbox)
-        const handleConversationUpdated = (payload: any) => {
-            const normalized = normalizeConversation(payload);
-            setInbox((current) => {
-                // Sửa: Bảo toàn nickName nếu payload từ server bị thiếu nhưng trong inbox hiện tại đã có biệt danh
-                const existing = current.find((item) => item.conversationKey === normalized.conversationKey);
-                if (existing?.nickName && !normalized.nickName) {
-                    normalized.nickName = existing.nickName;
-                    if (normalized.conversationType === 'Direct') {
-                        normalized.title = existing.nickName;
-                    }
-                }
-                return upsertConversation(current, normalized);
-            });
-        };
-
-        const handleNicknameUpdated = (payload: {
-            conversationKey: string;
-            userId: number | string;
-            nickName: string | null;
-            displayName?: string | null;
-        }) => {
-            const { conversationKey, displayName } = payload;
-            const targetId = String(payload.userId);
-            const nextNick = payload.nickName?.trim() || null;
-
-            // 1) Cập nhật tên hiển thị trên các tin nhắn đã tải của người bị đổi biệt danh
-            setMessages((current) => {
-                const list = current[conversationKey];
-                if (!list) return current;
-                return {
-                    ...current,
-                    [conversationKey]: list.map((m) =>
-                        String(m.senderId) === targetId ? { ...m, senderNickName: nextNick } : m,
-                    ),
-                };
-            });
-
-            // 2) Cập nhật inbox: tiêu đề chat 1-1 là tên của NGƯỜI KIA,
-            //    nên nếu biệt danh của chính mình bị đổi thì không đụng tới tiêu đề
-            if (targetId === currentUserId) return;
-
-            setInbox((current) =>
-                current.map((item) => {
-                    if (item.conversationKey !== conversationKey || item.conversationType !== 'Direct') {
-                        return item;
-                    }
-                    return {
-                        ...item,
-                        nickName: nextNick,
-                        title: nextNick || displayName || item.title,
-                    };
-                }),
-            );
-        };
-
-        // Đăng ký các bộ lắng nghe sự kiện từ Server phát xuống
-        connection.on('chat.message.created', handleMessageCreated);
-        connection.on('chat.conversation.updated', handleConversationUpdated);
-        connection.on('chat.nickname.updated', handleNicknameUpdated);
-
-        // Hàm bắt đầu kết nối SignalR
-        async function startConnection() {
-            try {
-                await connection.start();
-                hasStarted = true;
-                if (!isDisposed) {
-                    setIsConnected(true);
-                }
-            } catch (err) {
-                console.error('SignalR Chat connection failed:', err);
-                if (!isDisposed) {
-                    setIsConnected(false);
-                }
-            }
-        }
-
-        void startConnection();
-
-        // Cleanup: ngắt kết nối và giải phóng tài nguyên khi component unmount hoặc token thay đổi
-        return () => {
-            isDisposed = true;
-            setIsConnected(false);
-            connection.off('chat.message.created', handleMessageCreated);
-            connection.off('chat.conversation.updated', handleConversationUpdated);
-            connection.off('chat.nickname.updated', handleNicknameUpdated);
-            if (connectionRef.current === connection) {
-                connectionRef.current = null;
-            }
-
-            if (hasStarted) {
-                void connection.stop();
-            }
-        };
-    }, [accessToken, isHydrated]);
+    // Another account on the same tab must not see the previous account's messages.
+    if (state.userId !== currentUserId) setState({ ...emptyState, userId: currentUserId });
 
     useEffect(() => {
-        // Chỉ chạy khi chuyển false -> true SAU lần kết nối đầu tiên
-        if (isConnected && !wasConnectedRef.current) {
-            wasConnectedRef.current = true;
-            return;
-        }
-        if (!isConnected) {
-            // đánh dấu đã từng kết nối, lần true tiếp theo là reconnect
-            return;
-        }
-    }, [isConnected]);
+        stateRef.current = state;
+    }, [state]);
 
-    useEffect(() => {
-        if (!isConnected) {
-            if (wasEverConnectedRef.current) hasDroppedRef.current = true;
-            return;
-        }
-        wasEverConnectedRef.current = true;
-
-        if (hasDroppedRef.current) {
-            hasDroppedRef.current = false;
-            void refreshInbox(); // lấy lại nickname, lastMessage mới nhất
-            openChatBoxes.forEach((key) => {
-                if (!key.startsWith('draft:')) void loadMessages(key);
-            });
-        }
-    }, [isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
-
-    // Tự động tham gia các phòng SignalR (JoinConversation) cho tất cả các khung chat đang mở
-    useEffect(() => {
-        const connection = connectionRef.current;
-        if (!connection || !isConnected || connection.state !== 'Connected') {
-            return;
-        }
-
-        openChatBoxes.forEach((key) => {
-            if (!key.startsWith('draft:')) {
-                void connection.invoke('JoinConversation', key).catch((err) => {
-                    console.error(`Failed to join SignalR conversation group for ${key}:`, err);
-                });
-            }
-        });
-    }, [isConnected, openChatBoxes]);
-
-    // Reset inbox when logged out or token changes
-    useEffect(() => {
-        if (!accessToken) {
-            setInbox([]);
-        }
-    }, [accessToken]);
-
-    const refreshInbox = useCallback(async (): Promise<ChatConversationSummary[]> => {
-        setIsLoadingInbox(true);
+    /** Reloads every page the user has scrolled through, so the list does not jump back to its start. */
+    const refreshInbox = useCallback(async () => {
+        const request = ++inboxRequestRef.current;
         try {
-            const response = await chatApi.getInbox();
-            if (response.data) {
-                const normalized = (response.data as any[]).map(normalizeConversation);
-                const sorted = sortInbox(normalized);
-                setInbox(sorted);
-                return sorted;
-            }
-            return [];
-        } catch (err) {
-            console.error('Failed to refresh inbox:', err);
-            return [];
-        } finally {
-            setIsLoadingInbox(false);
+            const pages = await Promise.all(
+                Array.from({ length: inboxPagesRef.current }, (_, index) =>
+                    chatApi.getInbox(index + 1, INBOX_PAGE_SIZE),
+                ),
+            );
+            let inbox = pages.reduce(appendConversations, []);
+
+            // An open conversation may be older than the loaded pages; without its row it would close.
+            const loaded = new Set(inbox.map((x) => x.conversationKey));
+            const open = new Set([...watchedRef.current.keys(), ...stateRef.current.openBoxes]);
+            const others = await Promise.all(
+                [...open]
+                    .filter((key) => !loaded.has(key))
+                    .map((key) =>
+                        chatApi.getConversation(key).catch((error) => {
+                            // "Not found" means the user was removed; any other failure keeps the known row.
+                            if (error instanceof ApiError && error.status === 404) return undefined;
+                            return stateRef.current.inbox.find((x) => x.conversationKey === key);
+                        }),
+                    ),
+            );
+            inbox = appendConversations(
+                inbox,
+                others.filter((x) => x !== undefined),
+            );
+
+            // A slower, older response must not overwrite a newer one.
+            if (request !== inboxRequestRef.current) return;
+            setState((current) => {
+                // Boxes opened while this request was running were not part of it, so they keep their row.
+                const isNew = (key: string) => current.openBoxes.includes(key) && !open.has(key) && !loaded.has(key);
+                const rows = [...inbox, ...current.inbox.filter((x) => isNew(x.conversationKey))];
+                return {
+                    ...current,
+                    inbox: rows,
+                    isInboxLoaded: true,
+                    hasMoreInbox: pages.at(-1)?.length === INBOX_PAGE_SIZE,
+                    openBoxes: current.openBoxes.filter((key) => rows.some((x) => x.conversationKey === key)),
+                };
+            });
+        } catch (error) {
+            console.warn('Chat inbox could not be loaded.', error);
+            setState((current) => ({ ...current, isInboxLoaded: true }));
         }
     }, []);
 
-    const setNickName = useCallback(
-        async (conversationKey: string, nickName: string, userIdTarget?: number | null) => {
-            const trimmed = nickName.trim();
-            await chatApi.setNickName({
-                conversationKey,
-                nickName: trimmed,
-                userIdTarget,
+    const loadMoreInbox = useCallback(async () => {
+        const request = inboxRequestRef.current;
+        const page = await chatApi.getInbox(inboxPagesRef.current + 1, INBOX_PAGE_SIZE);
+        // A refresh or another account replaced the list meanwhile; the next scroll loads this page again.
+        if (request !== inboxRequestRef.current) return;
+        inboxPagesRef.current += 1;
+        setState((current) => ({
+            ...current,
+            inbox: appendConversations(current.inbox, page),
+            hasMoreInbox: page.length === INBOX_PAGE_SIZE,
+        }));
+    }, []);
+
+    /** Loads the row of a conversation that lies beyond the loaded pages. Rejects when the user is not in it. */
+    const ensureConversation = useCallback(async (key: string) => {
+        if (stateRef.current.inbox.some((x) => x.conversationKey === key)) return;
+        const conversation = await chatApi.getConversation(key);
+        setState((current) =>
+            current.inbox.some((x) => x.conversationKey === key)
+                ? current
+                : { ...current, inbox: [...current.inbox, conversation] },
+        );
+    }, []);
+
+    const loadConversation = useCallback(async (key: string) => {
+        const [page, members] = await Promise.all([chatApi.getMessages(key, PAGE_SIZE), chatApi.getMembers(key)]);
+        setState((current) => ({
+            ...current,
+            messages: { ...current.messages, [key]: replaceWithLatest(current.messages[key] ?? [], page) },
+            hasOlder: { ...current.hasOlder, [key]: page.length === PAGE_SIZE },
+            members: { ...current.members, [key]: members },
+        }));
+    }, []);
+
+    /** After a disconnect the cache may have holes: reload what is on screen and forget the rest. */
+    const resync = useCallback(() => {
+        void refreshInbox();
+        setState((current) => ({
+            ...current,
+            messages: Object.fromEntries(
+                Object.entries(current.messages).filter(
+                    ([key, messages]) => watchedRef.current.has(key) || messages.some((x) => x.status),
+                ),
+            ),
+        }));
+        watchedRef.current.forEach((_, key) => {
+            loadConversation(key).catch((error) => console.warn('Chat history could not be reloaded.', error));
+        });
+    }, [loadConversation, refreshInbox]);
+
+    const watchConversation = useCallback((key: string) => {
+        const watched = watchedRef.current;
+        watched.set(key, (watched.get(key) ?? 0) + 1);
+        return () => {
+            const left = (watched.get(key) ?? 1) - 1;
+            if (left > 0) watched.set(key, left);
+            else watched.delete(key);
+        };
+    }, []);
+
+    /** Forgets a pending message once the server has it, and frees its local image previews. */
+    const settlePending = useCallback((clientMessageId: string | null) => {
+        const pending = clientMessageId ? pendingRef.current.get(clientMessageId) : undefined;
+        if (!pending) return;
+        pendingRef.current.delete(pending.clientMessageId);
+        pending.previewUrls.forEach((url) => URL.revokeObjectURL(url));
+    }, []);
+
+    useEffect(() => {
+        if (!isHydrated || !accessToken) return;
+
+        const hub = createChatHubConnection();
+        const pending = pendingRef.current;
+        let isDisposed = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+        hub.on('chat.message.created', (message: ChatMessage) => {
+            const key = message.conversationKey;
+            if (message.senderId === currentUserId) settlePending(message.clientMessageId);
+            if (!stateRef.current.inbox.some((x) => x.conversationKey === key)) void refreshInbox();
+            setState((current) => {
+                // A message arriving while the first page is still loading would otherwise be lost.
+                const isLoading = !current.messages[key] && watchedRef.current.has(key);
+                const base = isLoading ? { ...current, messages: { ...current.messages, [key]: [] } } : current;
+                const next = patchMessages(base, key, (messages) => addMessage(messages, message));
+                const typing = { ...next.typing[key] };
+                delete typing[message.senderId];
+                return {
+                    ...next,
+                    typing: { ...next.typing, [key]: typing },
+                    inbox: bumpInbox(next.inbox, message, currentUserId),
+                };
             });
+        });
+        hub.on('chat.message.updated', (message: ChatMessage) =>
+            setState((current) => ({
+                ...patchMessages(current, message.conversationKey, (messages) => applyChange(messages, message)),
+                inbox: updateInboxPreview(current.inbox, message),
+            })),
+        );
+        hub.on(
+            'chat.reaction.changed',
+            (event: { conversationKey: string; messageId: string; userId: string; emoji: string | null }) =>
+                setState((current) =>
+                    patchMessages(current, event.conversationKey, (messages) =>
+                        applyReaction(messages, event.messageId, event.userId, event.emoji),
+                    ),
+                ),
+        );
+        hub.on('chat.conversation.changed', ({ conversationKey }: { conversationKey: string }) => {
+            void refreshInbox();
+            if (!stateRef.current.members[conversationKey]) return;
+            chatApi
+                .getMembers(conversationKey)
+                .then((members) =>
+                    setState((current) => ({ ...current, members: { ...current.members, [conversationKey]: members } })),
+                )
+                // Expected when this user was just removed; refreshInbox closes the conversation.
+                .catch(() => undefined);
+        });
+        hub.on(
+            'chat.nickname.updated',
+            (event: { conversationKey: string; userId: number; nickName: string | null }) => {
+                void refreshInbox();
+                setState((current) => {
+                    const next = patchMessages(current, event.conversationKey, (messages) =>
+                        messages.map((x) =>
+                            x.senderId === String(event.userId) ? { ...x, senderNickName: event.nickName } : x,
+                        ),
+                    );
+                    const members = next.members[event.conversationKey]?.map((x) =>
+                        x.userId === event.userId ? { ...x, nickName: event.nickName } : x,
+                    );
+                    return members
+                        ? { ...next, members: { ...next.members, [event.conversationKey]: members } }
+                        : next;
+                });
+            },
+        );
+        hub.on('chat.read', (event: { conversationKey: string; userId: number; readAtUtc: string }) =>
+            setState((current) => {
+                const members = current.members[event.conversationKey]?.map((x) =>
+                    x.userId === event.userId ? { ...x, lastReadAtUtc: event.readAtUtc } : x,
+                );
+                const isMe = String(event.userId) === currentUserId;
+                return {
+                    ...current,
+                    members: members ? { ...current.members, [event.conversationKey]: members } : current.members,
+                    inbox: isMe ? applyOwnRead(current.inbox, event.conversationKey, event.readAtUtc) : current.inbox,
+                };
+            }),
+        );
+        hub.on('chat.typing', (event: { conversationKey: string; userId: number; displayName: string }) => {
+            const { conversationKey: key, userId } = event;
+            const until = Date.now() + TYPING_VISIBLE_MS;
+            setState((current) => ({
+                ...current,
+                typing: {
+                    ...current.typing,
+                    [key]: { ...current.typing[key], [userId]: { name: event.displayName, until } },
+                },
+            }));
+            setTimeout(
+                () =>
+                    setState((current) => {
+                        // A newer typing event has its own timer.
+                        if (current.typing[key]?.[userId]?.until !== until) return current;
+                        const typing = { ...current.typing[key] };
+                        delete typing[userId];
+                        return { ...current, typing: { ...current.typing, [key]: typing } };
+                    }),
+                TYPING_VISIBLE_MS,
+            );
+        });
+        hub.on(
+            'chat.presence.changed',
+            ({ publicId, ...presence }: { publicId: string; isOnline: boolean; lastSeenAtUtc: string | null }) =>
+                setState((current) => ({
+                    ...current,
+                    inbox: current.inbox.map((x) => (x.publicTargetUserID === publicId ? { ...x, ...presence } : x)),
+                    members: Object.fromEntries(
+                        Object.entries(current.members).map(([key, members]) => [
+                            key,
+                            members.map((x) => (x.publicId === publicId ? { ...x, ...presence } : x)),
+                        ]),
+                    ),
+                })),
+        );
 
-            const connection = connectionRef.current;
-            if (!connection || connection.state !== 'Connected') {
+        const start = async () => {
+            if (isDisposed || !tokenStorage.get()) return;
+            try {
+                await hub.start();
+            } catch {
+                if (isDisposed) return;
+                // The REST call renews an expired access token, which the next attempt then uses.
                 await refreshInbox();
+                retryTimer = setTimeout(start, RECONNECT_DELAY_MS);
+                return;
             }
+            if (isDisposed) return;
+            connectionRef.current = hub;
+            setConnection(hub);
+            setIsConnected(true);
+            resync();
+        };
+        hub.onreconnecting(() => setIsConnected(false));
+        hub.onreconnected(() => {
+            setIsConnected(true);
+            resync();
+        });
+        hub.onclose(() => {
+            if (isDisposed) return;
+            setIsConnected(false);
+            retryTimer = setTimeout(start, RECONNECT_DELAY_MS);
+        });
+        void start();
 
-            // setInbox((current) =>
-            //     current.map((item) => {
-            //         if (item.conversationKey === conversationKey) {
-            //             return {
-            //                 ...item,
-            //                 nickName: trimmed || null,
-            //                 title: trimmed || item.title,
-            //             };
-            //         }
-            //         return item;
-            //     }),
-            // );
+        return () => {
+            isDisposed = true;
+            clearTimeout(retryTimer);
+            connectionRef.current = null;
+            setConnection(null);
+            setIsConnected(false);
+            pending.clear();
+            inboxPagesRef.current = 1;
+            inboxRequestRef.current += 1;
+            void hub.stop();
+        };
+    }, [accessToken, currentUserId, isHydrated, refreshInbox, resync, settlePending]);
+
+    const invoke = useCallback(async <T,>(method: string, ...args: unknown[]) => {
+        const hub = connectionRef.current;
+        if (hub?.state !== 'Connected') throw new Error('Mất kết nối tới máy chủ. Vui lòng thử lại.');
+        return hub.invoke<T>(method, ...args);
+    }, []);
+
+    const loadOlder = useCallback(async (key: string) => {
+        const oldest = stateRef.current.messages[key]?.find((x) => !x.status);
+        if (!oldest) return [];
+        // One millisecond later, so messages sharing the oldest timestamp are not skipped.
+        const before = new Date(getDateTimestamp(oldest.sentAtUtc) + 1).toISOString();
+        const page = await chatApi.getMessages(key, PAGE_SIZE, before);
+        setState((current) => ({
+            ...patchMessages(current, key, (messages) => prependOlder(messages, page)),
+            hasOlder: { ...current.hasOlder, [key]: page.length === PAGE_SIZE },
+        }));
+        return page;
+    }, []);
+
+    /** Uploads images once, then sends. Repeating it with the same client id never creates a second message. */
+    const deliver = useCallback(
+        async (clientMessageId: string) => {
+            const pending = pendingRef.current.get(clientMessageId);
+            if (!pending) return;
+            const key = pending.conversationKey;
+            const setStatus = (status: ChatMessage['status'], error?: string) =>
+                setState((current) =>
+                    patchMessages(current, key, (messages) =>
+                        messages.map((x) =>
+                            x.status && x.clientMessageId === clientMessageId ? { ...x, status, error } : x,
+                        ),
+                    ),
+                );
+
+            setStatus('sending');
+            try {
+                pending.attachmentKeys ??= pending.files.length
+                    ? (await chatApi.uploadImages(pending.files)).map((x) => x.key)
+                    : [];
+                const request = {
+                    conversationKey: key,
+                    content: pending.content,
+                    clientMessageId,
+                    replyTo: pending.replyTo && {
+                        messageId: pending.replyTo.messageId,
+                        sentAtUtc: pending.replyTo.sentAtUtc,
+                    },
+                    attachmentKeys: pending.attachmentKeys,
+                };
+                const saved =
+                    connectionRef.current?.state === 'Connected'
+                        ? await invoke<ChatMessage>('SendMessage', request)
+                        : await chatApi.sendMessage(request);
+                settlePending(clientMessageId);
+                setState((current) => patchMessages(current, key, (messages) => addMessage(messages, saved)));
+            } catch (error) {
+                // The created event may have confirmed the message before the call failed.
+                if (pendingRef.current.has(clientMessageId)) setStatus('failed', getChatError(error));
+            }
         },
-        [refreshInbox],
+        [invoke, settlePending],
     );
 
-    const loadMessages = useCallback(
-        async (conversationKey: string) => {
-            if (isLoadingMessages[conversationKey]) return;
+    const sendMessage = useCallback(
+        (key: string, draft: MessageDraft) => {
+            // crypto.randomUUID is missing on plain-http pages; this id only has to be unique per user.
+            const clientMessageId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+            const previewUrls = draft.files.map((file) => URL.createObjectURL(file));
+            pendingRef.current.set(clientMessageId, { ...draft, conversationKey: key, clientMessageId, previewUrls });
 
-            setIsLoadingMessages((curr) => ({ ...curr, [conversationKey]: true }));
-            try {
-                const connection = connectionRef.current;
-                if (connection && isConnected && connection.state === 'Connected') {
-                    await connection.invoke('JoinConversation', conversationKey);
-                    const nextMessages = (await connection.invoke(
-                        'GetMessages',
-                        conversationKey,
-                        50,
-                        null,
-                    )) as ChatMessage[];
-
-                    setMessages((curr) => ({
-                        ...curr,
-                        [conversationKey]: nextMessages.sort(
-                            (a, b) => getDateTimestamp(a.sentAtUtc) - getDateTimestamp(b.sentAtUtc),
-                        ),
-                    }));
-                    return;
-                }
-
-                const response = await chatApi.getMessages(conversationKey, 50);
-                const msgData = response.data;
-                if (msgData) {
-                    setMessages((curr) => ({
-                        ...curr,
-                        [conversationKey]: [...msgData].sort(
-                            (a, b) => getDateTimestamp(a.sentAtUtc) - getDateTimestamp(b.sentAtUtc),
-                        ),
-                    }));
-                }
-            } catch (err) {
-                console.error(`Failed to load messages for ${conversationKey}:`, err);
-            } finally {
-                setIsLoadingMessages((curr) => ({ ...curr, [conversationKey]: false }));
-            }
+            const { replyTo } = draft;
+            const optimistic: ChatMessage = {
+                messageId: clientMessageId,
+                conversationKey: key,
+                clientMessageId,
+                kind: MESSAGE_KIND.user,
+                senderId: currentUserId ?? '',
+                senderPublicId: '',
+                senderName: '',
+                senderNickName: null,
+                senderAvatarUrl: null,
+                content: draft.content,
+                attachments: previewUrls.map((url) => ({ key: url, url })),
+                replyTo: replyTo && {
+                    messageId: replyTo.messageId,
+                    sentAtUtc: replyTo.sentAtUtc,
+                    senderName: replyTo.senderNickName ?? replyTo.senderName,
+                    preview: replyTo.content || '[Hình ảnh]',
+                },
+                reactions: [],
+                sentAtUtc: new Date().toISOString(),
+                isEdited: false,
+                isDeleted: false,
+                status: 'sending',
+            };
+            setState((current) => patchMessages(current, key, (messages) => [...messages, optimistic]));
+            lastTypingRef.current = 0;
+            void deliver(clientMessageId);
         },
-        [isConnected, isLoadingMessages],
+        [currentUserId, deliver],
+    );
+
+    const retryMessage = useCallback((clientMessageId: string) => void deliver(clientMessageId), [deliver]);
+
+    const discardMessage = useCallback(
+        (message: ChatMessage) => {
+            settlePending(message.clientMessageId);
+            setState((current) =>
+                patchMessages(current, message.conversationKey, (messages) =>
+                    messages.filter((x) => x.messageId !== message.messageId),
+                ),
+            );
+        },
+        [settlePending],
+    );
+
+    const markRead = useCallback(
+        (key: string, readUpToUtc: string) => {
+            setState((current) => ({
+                ...current,
+                inbox: current.inbox.map((x) => (x.conversationKey === key ? { ...x, unreadCount: 0 } : x)),
+            }));
+            // On failure the next inbox refresh restores the server's count.
+            invoke('MarkRead', key, readUpToUtc).catch(() => undefined);
+        },
+        [invoke],
+    );
+
+    /** Called on every keystroke; at most one event is sent per interval. */
+    const notifyTyping = useCallback(
+        (key: string) => {
+            if (Date.now() - lastTypingRef.current < TYPING_INTERVAL_MS) return;
+            lastTypingRef.current = Date.now();
+            invoke('Typing', key).catch(() => undefined);
+        },
+        [invoke],
     );
 
     const openChat = useCallback(
-        async (conversationKey: string) => {
-            setOpenChatBoxes((prev) => {
-                if (prev.includes(conversationKey)) return prev;
-                // Limit to max 3 floating chatboxes
-                const next = [...prev, conversationKey];
-                if (next.length > 3) {
-                    // Remove the oldest chatbox
-                    return next.slice(next.length - 3);
-                }
-                return next;
-            });
-            setActiveChatBoxKey(conversationKey);
-
-            if (inbox.length === 0) {
-                await refreshInbox();
-            }
-
-            // Load history messages if not already loaded
-            if (!messages[conversationKey]) {
-                await loadMessages(conversationKey);
-            }
-        },
-        [loadMessages, messages, inbox.length, refreshInbox],
-    );
-
-    const openDirectChatWithUser = useCallback(
-        async (targetPublicId: string, displayName: string, avatarUrl: string) => {
-            let currentInbox = inbox;
-            if (currentInbox.length === 0) {
-                currentInbox = await refreshInbox();
-            }
-
-            // Check if there is already an existing direct conversation with this user
-            // publicTargetUserID là Guid string -> so sánh chuỗi, không ép Number() (Number(guid) = NaN)
-            const existing = currentInbox.find(
-                (c) =>
-                    c.conversationType === 'Direct' &&
-                    (c.publicTargetUserID ?? '').toLowerCase() === targetPublicId.toLowerCase(),
-            );
-
-            if (existing) {
-                await openChat(existing.conversationKey);
+        (key: string) => {
+            if (pathname === APP_ROUTES.chat) {
+                router.replace(`${APP_ROUTES.chat}?c=${key}`);
                 return;
             }
-
-            // Otherwise open a draft chat box
-            const draftKey = `draft:user:${targetPublicId}`;
-            setDraftConversations((prev) => ({
-                ...prev,
-                [draftKey]: { targetPublicId, displayName, avatarUrl },
+            setState((current) => ({
+                ...current,
+                openBoxes: [...current.openBoxes.filter((x) => x !== key), key].slice(-MAX_OPEN_BOXES),
             }));
-
-            setOpenChatBoxes((prev) => {
-                if (prev.includes(draftKey)) return prev;
-                const next = [...prev, draftKey];
-                if (next.length > 3) {
-                    return next.slice(next.length - 3);
-                }
-                return next;
-            });
-            setActiveChatBoxKey(draftKey);
-            setMessages((curr) => ({ ...curr, [draftKey]: [] }));
         },
-        [inbox, openChat, refreshInbox],
+        [pathname, router],
+    );
+
+    const openDirect = useCallback(
+        async (publicId: string) => {
+            const key = await chatApi.openDirect(publicId);
+            await ensureConversation(key);
+            openChat(key);
+        },
+        [ensureConversation, openChat],
     );
 
     const closeChat = useCallback(
-        (conversationKey: string) => {
-            setOpenChatBoxes((prev) => prev.filter((k) => k !== conversationKey));
-            if (activeChatBoxKey === conversationKey) {
-                setActiveChatBoxKey(null);
-            }
-
-            const connection = connectionRef.current;
-            if (
-                connection &&
-                isConnected &&
-                connection.state === 'Connected' &&
-                !conversationKey.startsWith('draft:')
-            ) {
-                void connection.invoke('LeaveConversation', conversationKey).catch(() => undefined);
-            }
-        },
-        [activeChatBoxKey, isConnected],
+        (key: string) =>
+            setState((current) => ({ ...current, openBoxes: current.openBoxes.filter((x) => x !== key) })),
+        [],
     );
 
-    // 2. Gửi tin nhắn đi. Hỗ trợ gửi qua kênh SignalR trực tiếp hoặc fallback qua REST API nếu kết nối mất
-    const sendMessage = useCallback(
-        async (key: string, content: string) => {
-            const trimmed = content.trim();
-            if (!trimmed) return;
-            const connection = connectionRef.current;
-            const isDraft = key.startsWith('draft:');
-
-            try {
-                if (isDraft) {
-                    // Xử lý gửi tin nhắn đầu tiên cho cuộc hội thoại nháp (chưa tồn tại dưới DB)
-                    const draftInfo = draftConversations[key];
-                    if (!draftInfo) return;
-
-                    const payload: SendDirectMessageRequest = {
-                        targetPublicId: draftInfo.targetPublicId,
-                        content: trimmed,
-                        clientMessageId: crypto.randomUUID(), // Tạo GUID định danh tin nhắn phía Client để phòng tránh trùng lặp
-                    };
-
-                    let result: ChatSendResult;
-                    // Nếu đang kết nối SignalR, gọi qua Invoke; ngược lại fallback gọi REST API
-                    if (connection && isConnected && connection.state === 'Connected') {
-                        result = (await connection.invoke('SendDirectMessage', payload)) as ChatSendResult;
-                    } else {
-                        const response = await chatApi.sendDirectMessage(payload);
-                        result = response.data as ChatSendResult;
-                    }
-
-                    // Tráo đổi khóa nháp (draft key) thành khóa cuộc hội thoại thực tế (real key) vừa được tạo từ DB
-                    const realKey = result.conversationKey;
-
-                    setOpenChatBoxes((prev) => prev.map((k) => (k === key ? realKey : k)));
-                    if (activeChatBoxKey === key) {
-                        setActiveChatBoxKey(realKey);
-                    }
-
-                    setMessages((curr) => {
-                        const next = { ...curr };
-                        delete next[key];
-                        next[realKey] = [result.message];
-                        return next;
-                    });
-
-                    // Xóa thông tin nháp
-                    setDraftConversations((prev) => {
-                        const next = { ...prev };
-                        delete next[key];
-                        return next;
-                    });
-
-                    // Cập nhật danh sách hội thoại gần đây (inbox)
-                    const newConversation: ChatConversationSummary = {
-                        conversationKey: realKey,
-                        conversationType: 'Direct',
-                        publicTargetUserID: draftInfo.targetPublicId,
-                        title: draftInfo.displayName,
-                        lastMessagePreview: trimmed,
-                        lastMessageAtUtc: result.message.sentAtUtc,
-                    };
-                    setInbox((current) => upsertConversation(current, newConversation));
-
-                    // Thực hiện join phòng chat thời gian thực nếu SignalR đang hoạt động
-                    if (connection && isConnected && connection.state === 'Connected') {
-                        await connection.invoke('JoinConversation', realKey);
-                    }
-                } else {
-                    // Xử lý gửi tin nhắn cho cuộc hội thoại đã tồn tại
-                    let currentInbox = inbox;
-                    let convo = currentInbox.find((c) => c.conversationKey === key);
-                    if (!convo) {
-                        currentInbox = await refreshInbox();
-                        convo = currentInbox.find((c) => c.conversationKey === key);
-                    }
-
-                    const isCommunity = convo?.conversationType === 'Community';
-
-                    if (isCommunity) {
-                        // Hội thoại nhóm
-                        const communityId = convo?.communityId;
-                        if (!communityId) {
-                            console.error(
-                                `[Chat] Không thể gửi tin nhắn nhóm: thiếu communityId cho hội thoại ${key}`,
-                                convo,
-                            );
-                            throw new Error('Không tìm thấy thông tin nhóm trò chuyện.');
-                        }
-
-                        const payload: SendCommunityMessageRequest = {
-                            communityId,
-                            content: trimmed,
-                            clientMessageId: crypto.randomUUID(),
-                        };
-
-                        let result: ChatSendResult;
-                        if (connection && isConnected && connection.state === 'Connected') {
-                            result = (await connection.invoke('SendCommunityMessage', payload)) as ChatSendResult;
-                        } else {
-                            const response = await chatApi.sendCommunityMessage(payload);
-                            result = response.data as ChatSendResult;
-                        }
-
-                        setMessages((curr) => ({
-                            ...curr,
-                            [key]: appendUniqueMessage(curr[key] ?? [], result.message),
-                        }));
-                    } else {
-                        // Hội thoại trực tiếp (1-1)
-                        const publicTargetUserID = convo?.publicTargetUserID;
-                        if (!publicTargetUserID) {
-                            console.error(
-                                `[Chat] Không thể gửi tin nhắn direct: thiếu publicTargetUserID cho hội thoại ${key}`,
-                                convo,
-                            );
-                            throw new Error('Không tìm thấy thông tin người nhận tin nhắn.');
-                        }
-
-                        const payload: SendDirectMessageRequest = {
-                            targetPublicId: publicTargetUserID,
-                            content: trimmed,
-                            clientMessageId: crypto.randomUUID(),
-                        };
-
-                        let result: ChatSendResult;
-                        if (connection && isConnected && connection.state === 'Connected') {
-                            result = (await connection.invoke('SendDirectMessage', payload)) as ChatSendResult;
-                        } else {
-                            const response = await chatApi.sendDirectMessage(payload);
-                            result = response.data as ChatSendResult;
-                        }
-
-                        setMessages((curr) => ({
-                            ...curr,
-                            [key]: appendUniqueMessage(curr[key] ?? [], result.message),
-                        }));
-                    }
-                }
-            } catch (err) {
-                console.error('Failed to send message:', err);
-                throw err;
-            }
-        },
-        [activeChatBoxKey, draftConversations, inbox, isConnected],
-    );
-
-    const editMessage = useCallback(async (conversationKey: string, messageId: string, newContent: string) => {
-        const trimmed = newContent.trim();
-        if (!trimmed) return;
-
-        await chatApi.editMessage({ conversationKey, messageId, newContent: trimmed });
-        setMessages((current) => ({
-            ...current,
-            [conversationKey]: (current[conversationKey] ?? []).map((message) =>
-                message.messageId === messageId ? { ...message, content: trimmed, isEdited: true } : message,
-            ),
-        }));
-    }, []);
-
-    const deleteMessage = useCallback(async (conversationKey: string, messageId: string) => {
-        await chatApi.deleteMessage(messageId);
-        setMessages((current) => ({
-            ...current,
-            [conversationKey]: (current[conversationKey] ?? []).map((message) =>
-                message.messageId === messageId ? { ...message, content: '', isDeleted: true } : message,
-            ),
-        }));
-    }, []);
-
-    const searchCandidates = useCallback(async (query: string): Promise<DetailUserFollow[]> => {
-        try {
-            const response = await chatApi.searchCandidates(query);
-            return response.data ?? [];
-        } catch (err) {
-            console.error('Failed to search candidates:', err);
-            return [];
-        }
-    }, []);
-
-    const contextValue = useMemo(
+    const value = useMemo<ChatContextType>(
         () => ({
+            ...state,
+            currentUserId,
+            connection,
             isConnected,
-            inbox,
-            isLoadingInbox,
-            messages,
-            isLoadingMessages,
-            openChatBoxes,
-            draftConversations,
-            activeChatBoxKey,
-            openChat,
-            openDirectChatWithUser,
-            closeChat,
-            sendMessage,
-            loadMessages,
+            invoke,
             refreshInbox,
-            searchCandidates,
-            editMessage,
-            deleteMessage,
-            setNickName,
+            loadMoreInbox,
+            ensureConversation,
+            openChat,
+            openDirect,
+            closeChat,
+            watchConversation,
+            loadConversation,
+            loadOlder,
+            sendMessage,
+            retryMessage,
+            discardMessage,
+            markRead,
+            notifyTyping,
         }),
         [
+            state,
+            currentUserId,
+            connection,
             isConnected,
-            inbox,
-            isLoadingInbox,
-            messages,
-            isLoadingMessages,
-            openChatBoxes,
-            draftConversations,
-            activeChatBoxKey,
-            openChat,
-            openDirectChatWithUser,
-            closeChat,
-            sendMessage,
-            loadMessages,
+            invoke,
             refreshInbox,
-            searchCandidates,
-            editMessage,
-            deleteMessage,
-            setNickName,
+            loadMoreInbox,
+            ensureConversation,
+            openChat,
+            openDirect,
+            closeChat,
+            watchConversation,
+            loadConversation,
+            loadOlder,
+            sendMessage,
+            retryMessage,
+            discardMessage,
+            markRead,
+            notifyTyping,
         ],
     );
 
-    return <ChatContext.Provider value={contextValue}>{children}</ChatContext.Provider>;
+    return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 
 export function useChat() {
     const context = useContext(ChatContext);
-    if (!context) {
-        throw new Error('useChat must be used within a ChatProvider');
-    }
+    if (!context) throw new Error('useChat must be used inside ChatProvider');
     return context;
 }

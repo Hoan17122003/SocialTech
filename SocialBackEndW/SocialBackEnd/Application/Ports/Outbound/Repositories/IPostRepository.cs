@@ -1,22 +1,38 @@
-using SocialBackEnd.Common.Models.User;
+using SocialBackEnd.Application.Ports.Outbound.Moderation;
+using SocialBackEnd.Common.Enum;
 using SocialBackEnd.Domain.Entities;
-using SocialBackEnd.Common.Events;
-using SocialBackEnd.Common.Models.Article;
-using SocialBackEnd.Common.DTOs;
-using SocialBackEnd.Application.Ports.Outbound.Minio;
+using SocialBackEnd.Domain.Enums;
 
 namespace SocialBackEnd.Application.Ports.Outbound.Repositories;
 
+/// <summary>Write side of articles. Lists and detail pages use IArticleReadStore.</summary>
 public interface IPostRepository : IRepository<Post>
 {
-    Task<Post> CreatePostAsync(Post post, CancellationToken cancellationToken = default);
-    Task<ArticleCreatedIntegrationEvent?> GetArticleCreatedEventAsync(int postId, CancellationToken cancellationToken = default);
-    Task<List<Post>> GetArticlesByCommunityAsync(int communityId, CancellationToken cancellationToken = default);
-    Task<List<Post>> GetArticlesByAuthorAsync(int authorId, CancellationToken cancellationToken = default);
-    Task<bool> ExistsOfArticle(int userId, int articleId);
-    Task<bool> RemoveAsync(Post post, CancellationToken cancellationToken = default);
-    Task<bool> UpdateArticleAsync(Post post, CancellationToken cancellationToken = default);
-    Task<bool> UpdateAndDeletArticleAsync(Post postToUpdate, Post postToDelete, CancellationToken cancellationToken = default);
-    Task<Post?> GetDetailArticleById(int articleId, int userId, CancellationToken cancellationToken = default);
-    public Task<List<Post>> GetArticlesAsync(Paganation paganation, CancellationToken cancellationToken = default);
+    /// <summary>Loads an article with its attachments for a change.</summary>
+    Task<Post?> GetWithAttachmentsAsync(int articleId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores a verdict, unless the article was changed or decided since it was read: a verdict about old text must not publish new text.
+    /// </summary>
+    /// <returns>False when the verdict is outdated.</returns>
+    Task<bool> TryDecideAsync(Post read, ModerationResult<PostStatus> result, DateTime? publishedAtUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes "pending" with the next save even if the article was already pending when it was read: it may have been
+    /// approved since, and that approval was not about the new text.
+    /// </summary>
+    void KeepPending(Post article);
+
+    /// <summary>Stores the user's only reaction to an article; null removes it. Runs immediately.</summary>
+    Task SetReactionAsync(int articleId, int userId, ReactTypeEnums? reaction, CancellationToken cancellationToken = default);
+
+    /// <summary>True while a report about the article or one of its comments waits for a moderator.</summary>
+    Task<bool> IsReportedAsync(int articleId, CancellationToken cancellationToken = default);
+
+    /// <summary>Remembers or forgets the article for the user. Runs immediately.</summary>
+    Task SetSavedAsync(int articleId, int userId, bool isSaved, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes comments, reactions and closed reports of an article, which would otherwise keep it from being deleted. Runs immediately.</summary>
+    /// <returns>Object keys of files that belonged to the comments.</returns>
+    Task<IReadOnlyList<string>> DeleteDiscussionAsync(int articleId, CancellationToken cancellationToken = default);
 }

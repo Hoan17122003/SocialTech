@@ -1,3 +1,4 @@
+using SocialBackEnd.Infrastructure.cache;
 using Microsoft.EntityFrameworkCore;
 using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -30,12 +31,17 @@ public static class RepositoryDependencyInjection
         services.AddScoped<ICommentVoteRepository, CommentVoteRepository>();
         services.AddScoped<IContentReportRepository, ContentReportRepository>();
         services.AddScoped<IUserFollowRepository, UserFollowRepository>();
+        services.AddScoped<IUserBlockRepository, UserBlockRepository>();
         services.AddScoped<IChatConverstationParticipantRepository, ChatConversationParticipantRepository>();
         services.AddScoped<IChatConversationRepository, ChatConversationRepository>();
         services.AddScoped<IUserLoginRepository, IpLoginRepository>();
         services.AddScoped<IAttachmentRepository, AttachmentRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
-        services.AddScoped<IOutBoxRepository, OutBoxRepository>();
+        // Decorator: IArticleReadStore is the cached one, which reads through ArticleReadStore.
+        services.AddScoped<ArticleReadStore>();
+        services.AddScoped(sp => ActivatorUtilities.CreateInstance<CachedArticleReadStore>(sp, sp.GetRequiredService<ArticleReadStore>()));
+        services.AddScoped<IArticleReadStore>(sp => sp.GetRequiredService<CachedArticleReadStore>());
+        services.AddScoped<IArticleFeedCache>(sp => sp.GetRequiredService<CachedArticleReadStore>());
         
         return services;
     }

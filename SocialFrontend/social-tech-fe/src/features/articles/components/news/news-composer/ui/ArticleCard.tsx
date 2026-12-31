@@ -1,36 +1,32 @@
 import { useState, useCallback } from 'react';
 import Link from 'next/link';
+import { APP_ROUTES } from '@/common/constants/app-routes';
 import { formatDateTime } from '@/common/utils/format-date';
 import { Card } from '@/shared/ui/card';
 import { AvatarImage } from '@/shared/ui/avatar-image';
+import { LOCKED, type Reaction } from '@/features/articles/contracts';
 import type { ArticleCardProps } from '../types';
 import { REACTIONS } from '../constants';
-import {
-    getAuthorInitials,
-    getFileAttachments,
-    getArticleCategory,
-    getPlainText,
-    getStableMetric,
-} from '../utils/article.utils';
+import { getAuthorInitials, getFileAttachments, getArticleCategory, getPlainText } from '../utils/article.utils';
 import { ArticleMedia } from './ArticleMedia';
+import { ArticleStateNote } from '@/features/articles/components/article-state-note';
 import { ArticleCommentsThread } from '@/features/articles/components/comment-article/article-comments-thread';
 
 export function ArticleCard({
     article,
     index,
     openMenuArticleId,
-    savedArticleIds,
-    reactionByArticleId,
     commentArticleId,
     openReactionArticleId,
     deletingArticleId,
     onToggleMenu,
     onToggleSave,
+    onReport,
     onHideSimilar,
+    onRemoveFromCommunity,
     onDelete,
     onOpenReactionPicker,
     onScheduleCloseReactionPicker,
-    onClearReaction,
     onSelectReaction,
     onToggleComments,
 }: ArticleCardProps) {
@@ -38,13 +34,13 @@ export function ArticleCard({
     const preview = getPlainText(article.content);
     const hasDetail = Boolean(article.id && preview);
     const fileAttachments = getFileAttachments(article);
-    const selectedReaction = reactionByArticleId[article.id];
+    // A reaction the picker does not offer can come from another client.
+    const selectedReaction = article.myReaction && (REACTIONS[article.myReaction] ?? '👍');
     const isReactionPickerOpen = openReactionArticleId === article.id;
-    const isSaved = savedArticleIds.includes(article.id);
+    const isSaved = article.isSaved;
     const [realtimeCommentsCount, setRealtimeCommentsCount] = useState<number | null>(null);
-    const baseCommentsCount = getStableMetric(article.id, 2, 18);
-    const commentsCount = realtimeCommentsCount !== null ? realtimeCommentsCount : baseCommentsCount;
-    const reactionsCount = getStableMetric(article.id, 8, 74) + (selectedReaction ? 1 : 0);
+    // The thread only loads the newest comments, so its number can be the smaller one.
+    const commentsCount = Math.max(article.countComment, realtimeCommentsCount ?? 0);
 
     // Callback ổn định định danh cho ArticleCommentsThread nhằm tránh re-fetch comments khi hover reaction
     const handleCommentCountChange = useCallback((count: number) => {
@@ -76,6 +72,14 @@ export function ArticleCard({
                         </p>
                     </div>
                 </Link>
+                {article.communityId && (
+                    <Link
+                        href={`${APP_ROUTES.communities}/${article.communityId}`}
+                        className="ml-auto min-w-0 truncate self-center rounded-full border border-[var(--line)] px-3 py-1 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--accent)]"
+                    >
+                        {article.communityName}
+                    </Link>
+                )}
                 <div className="relative" data-news-actions>
                     <button
                         type="button"
@@ -99,7 +103,7 @@ export function ArticleCard({
                             <button
                                 type="button"
                                 role="menuitem"
-                                onClick={() => onToggleSave(article.id)}
+                                onClick={() => onToggleSave(article)}
                                 className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
                             >
                                 <span>{isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span>
@@ -114,6 +118,38 @@ export function ArticleCard({
                                 <span>Tắt bớt bài tương tự</span>
                                 <span>🙈</span>
                             </button>
+                            {article.isPermissionEdit ? (
+                                <Link
+                                    href={`/article/${article.id}/update`}
+                                    role="menuitem"
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span>Sửa bài viết</span>
+                                    <span>✏️</span>
+                                </Link>
+                            ) : (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => onReport(article.id)}
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span>Báo cáo vi phạm</span>
+                                    <span>🚩</span>
+                                </button>
+                            )}
+                            {onRemoveFromCommunity && (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={deletingArticleId === article.id}
+                                    onClick={() => onRemoveFromCommunity(article)}
+                                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                                >
+                                    <span>Gỡ khỏi cộng đồng</span>
+                                    <span>🚫</span>
+                                </button>
+                            )}
                             {article.isPermissionEdit && (
                                 <button
                                     type="button"
@@ -130,6 +166,7 @@ export function ArticleCard({
                     )}
                 </div>
             </div>
+            <ArticleStateNote article={article} />
             <div className="mt-4 space-y-3">
                 <h3 className="text-lg font-black leading-snug tracking-tight text-[var(--foreground)]">
                     {article.title}
@@ -158,7 +195,7 @@ export function ArticleCard({
             )}
             <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
                 <span>
-                    {selectedReaction || '👍'} {reactionsCount} cảm xúc
+                    {selectedReaction || '👍'} {article.countReact} cảm xúc
                 </span>
                 <span>{commentsCount} bình luận</span>
             </div>
@@ -179,11 +216,7 @@ export function ArticleCard({
                         onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            if (selectedReaction) {
-                                onClearReaction(article.id);
-                            } else {
-                                onSelectReaction(article.id, '👍');
-                            }
+                            onSelectReaction(article, selectedReaction ? null : 'Like');
                         }}
                         aria-pressed={Boolean(selectedReaction)}
                         className={`flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 transition ${selectedReaction ? 'bg-[var(--accent)]/10 text-[var(--accent)] hover:bg-[var(--accent)]/15' : 'text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--foreground)]'}`}
@@ -197,18 +230,19 @@ export function ArticleCard({
                                 className="pointer-events-auto absolute bottom-8 left-0 z-10 h-5 w-full"
                             />
                             <div className="absolute bottom-12 left-0 z-20 flex translate-y-0 gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-strong)] p-1.5 opacity-100 shadow-xl transition-all duration-300 ease-out">
-                                {REACTIONS.map((reaction) => (
+                                {(Object.keys(REACTIONS) as Reaction[]).map((reaction) => (
                                     <button
                                         key={reaction}
                                         type="button"
+                                        aria-label={reaction}
                                         onClick={(event) => {
                                             event.preventDefault();
                                             event.stopPropagation();
-                                            onSelectReaction(article.id, reaction);
+                                            onSelectReaction(article, reaction);
                                         }}
                                         className="flex h-9 w-9 items-center justify-center rounded-full text-lg transition hover:scale-110 hover:bg-[var(--bg-hover)]"
                                     >
-                                        {reaction}
+                                        {REACTIONS[reaction]}
                                     </button>
                                 ))}
                             </div>
@@ -242,6 +276,7 @@ export function ArticleCard({
             {commentArticleId === article.id && (
                 <ArticleCommentsThread
                     articleId={article.id}
+                    isLocked={article.status === LOCKED}
                     onCommentCountChange={handleCommentCountChange}
                 />
             )}

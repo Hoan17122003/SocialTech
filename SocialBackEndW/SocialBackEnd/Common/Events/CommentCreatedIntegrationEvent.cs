@@ -1,4 +1,4 @@
-namespace SocialBackend.Common.Events;
+namespace SocialBackEnd.Common.Events;
 
 public sealed record CommentCreatedIntegrationEvent
 {

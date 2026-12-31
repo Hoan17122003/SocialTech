@@ -1,10 +1,11 @@
 import { cn } from '@/common/utils/cn';
+import { formatRelativeTime } from '@/common/utils/format-date';
 import type { NotificationItem } from '@/shared/navigation/notifications/notification-center.types';
 
 type NotificationListItemProps = {
     item: NotificationItem;
     onClick: (item: NotificationItem) => void;
-    onToggleRead: (id: string) => void;
+    onMarkRead: (id: string) => void;
 };
 
 function getNotificationAppearance(type: NotificationItem['type']) {
@@ -69,7 +70,7 @@ function getNotificationAppearance(type: NotificationItem['type']) {
     }
 }
 
-export function NotificationListItem({ item, onClick, onToggleRead }: NotificationListItemProps) {
+export function NotificationListItem({ item, onClick, onMarkRead }: NotificationListItemProps) {
     const { icon, iconBg } = getNotificationAppearance(item.type);
     return (
         <div
@@ -90,21 +91,23 @@ export function NotificationListItem({ item, onClick, onToggleRead }: Notificati
                     >
                         {item.title}
                     </p>
-                    <button
-                        type="button"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            void onToggleRead(item.id);
-                        }}
-                        className="shrink-0 cursor-pointer text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--accent)]"
-                    >
-                        {item.isRead ? 'Chưa đọc' : 'Đã đọc'}
-                    </button>
+                    {!item.isRead && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onMarkRead(item.id);
+                            }}
+                            className="shrink-0 cursor-pointer text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--accent)]"
+                        >
+                            Đánh dấu đã đọc
+                        </button>
+                    )}
                 </div>
                 <p className="truncate-2-lines mt-1 text-[11px] font-medium leading-relaxed text-[var(--muted)]">
                     {item.description}
                 </p>
-                <p className="mt-1.5 font-mono text-[10px] text-[var(--muted)] opacity-60">{item.time}</p>
+                <p className="mt-1.5 font-mono text-[10px] text-[var(--muted)] opacity-60">{formatRelativeTime(item.createdAt)}</p>
             </div>
             {!item.isRead && <div className="h-2 w-2 shrink-0 self-center rounded-full bg-[var(--accent)]" />}
         </div>

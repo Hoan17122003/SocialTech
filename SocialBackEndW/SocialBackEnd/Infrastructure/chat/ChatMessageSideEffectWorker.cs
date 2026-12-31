@@ -1,37 +1,67 @@
-using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
-using SocialBackEnd.Application.Ports.Outbound.Chat;
-using SocialBackEnd.Application.Ports.Outbound.Search;
-using SocialBackEnd.Application.Ports.Outbound.Repositories;
-using SocialBackEnd.Common.DTOs.chat;
-using SocialBackEnd.Domain.Entities;
-using SocialBackEnd.Domain.Enums;
+using System.Threading.Channels;
+using SocialBackEnd.Application.Features.Chat.EventHandlers;
+using SocialBackEnd.Application.Ports.Outbound.Events;
+using SocialBackEnd.Common.Events;
+using SocialBackEnd.Common.Exceptions;
 
 namespace SocialBackEnd.Infrastructure.chat;
 
+/// <summary>
+/// Moves message changes from the send path to Kafka. When Kafka is slow or down,
+/// the work runs in this process instead so inbox previews keep updating.
+/// Search has its own loop there too: a search server that is down as well must not delay the previews.
+/// </summary>
 public sealed class ChatMessageSideEffectWorker : BackgroundService
 {
+    private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan KafkaRetryDelay = TimeSpan.FromSeconds(30);
+
     private readonly ChatMessageSideEffectQueue _queue;
     private readonly IServiceScopeFactory _serviceScopeFactory;
+    private readonly IApplicationEventPublisher _publisher;
+    private readonly ICassandraSessionProvider _cassandra;
     private readonly ILogger<ChatMessageSideEffectWorker> _logger;
+    // shortcut: held in memory, so a restart loses it and the oldest go first when full; Kafka down for that long needs a person anyway.
+    private readonly Channel<ChatMessageSentIntegrationEvent> _toIndex = Channel.CreateBounded<ChatMessageSentIntegrationEvent>(
+        new BoundedChannelOptions(10_000) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
+    private DateTimeOffset _skipKafkaUntil = DateTimeOffset.MinValue;
 
     public ChatMessageSideEffectWorker(
         ChatMessageSideEffectQueue queue,
         IServiceScopeFactory serviceScopeFactory,
+        IApplicationEventPublisher publisher,
+        ICassandraSessionProvider cassandra,
         ILogger<ChatMessageSideEffectWorker> logger)
     {
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
         _serviceScopeFactory = serviceScopeFactory ?? throw new ArgumentNullException(nameof(serviceScopeFactory));
+        _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
+        _cassandra = cassandra ?? throw new ArgumentNullException(nameof(cassandra));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>Wait before indexing again while the search server is down.</summary>
+    public TimeSpan IndexRetryDelay { get; init; } = TimeSpan.FromSeconds(10);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        => Task.WhenAll(PublishAsync(stoppingToken), IndexAsync(stoppingToken));
+
+    private async Task PublishAsync(CancellationToken stoppingToken)
     {
-        await foreach (var workItem in _queue.ReadAllAsync(stoppingToken))
+        // Yield first: BackgroundService runs synchronously until the first await and would delay startup.
+        await Task.Yield();
+        await WarmUpCassandraAsync(stoppingToken);
+
+        await foreach (var message in _queue.ReadAllAsync(stoppingToken))
         {
             try
             {
-                await ProcessAsync(workItem, stoppingToken);
+                if (!await TryPublishAsync(message, stoppingToken))
+                {
+                    _toIndex.Writer.TryWrite(message);
+                    using var scope = _serviceScopeFactory.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<UpdateInboxPreview>().HandleAsync(message, stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -39,158 +69,66 @@ public sealed class ChatMessageSideEffectWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(
-                    ex,
-                    "Chat side effect processing failed for conversation {ConversationKey} and message {MessageId}.",
-                    workItem.Message.ConversationKey,
-                    workItem.Message.MessageId);
+                _logger.LogError(ex, "Chat side effects failed for message {MessageId}.", message.MessageId);
             }
         }
     }
 
-    private async Task ProcessAsync(ChatMessageSideEffectWorkItem workItem, CancellationToken cancellationToken)
+    /// <summary>Indexes the messages that Kafka could not take, waiting while the search server is down.</summary>
+    private async Task IndexAsync(CancellationToken stoppingToken)
     {
-        using var scope = _serviceScopeFactory.CreateScope();
-        var searchIndex = scope.ServiceProvider.GetRequiredService<IChatSearchIndex>();
-        var repository = scope.ServiceProvider.GetRequiredService<IChatConversationRepository>();
-        var repositoryChatParticipant = scope.ServiceProvider.GetRequiredService<IChatConverstationParticipantRepository>();
-        var summaryBuilder = scope.ServiceProvider.GetRequiredService<IChatConversationSummaryBuilder>();
-        var hubContext = scope.ServiceProvider.GetRequiredService<IHubContext<ChatHub>>();
-
-        await TryIndexMessageAsync(searchIndex, workItem, cancellationToken);
-
-        var conversation = await PersistConversationAsync(repository, repositoryChatParticipant, workItem, cancellationToken);
-        await PublishConversationUpdatesAsync(hubContext, summaryBuilder, conversation, workItem, cancellationToken);
+        await foreach (var message in _toIndex.Reader.ReadAllAsync(stoppingToken))
+        {
+            while (true)
+            {
+                try
+                {
+                    using var scope = _serviceScopeFactory.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<IndexChatMessage>().HandleAsync(message, stoppingToken);
+                    break;
+                }
+                catch (ServiceUnavailableException ex)
+                {
+                    _logger.LogWarning(ex, "Search is unavailable; message {MessageId} is indexed later.", message.MessageId);
+                    await Task.Delay(IndexRetryDelay, stoppingToken);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogError(ex, "Chat message {MessageId} was not indexed for search.", message.MessageId);
+                    break;
+                }
+            }
+        }
     }
 
-    private async Task TryIndexMessageAsync(
-        IChatSearchIndex searchIndex,
-        ChatMessageSideEffectWorkItem workItem,
-        CancellationToken cancellationToken)
+    /// <summary>Connects and creates tables at startup so the first message does not pay for it.</summary>
+    private async Task WarmUpCassandraAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await searchIndex.IndexAsync(workItem.Message, workItem.SenderName, cancellationToken);
+            await _cassandra.GetSessionAsync(cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(
-                ex,
-                "Skipping background chat indexing for conversation {ConversationKey} and message {MessageId}.",
-                workItem.Message.ConversationKey,
-                workItem.Message.MessageId);
+            _logger.LogWarning(ex, "Cassandra is not ready; the connection will be retried on first use.");
         }
     }
 
-    private async Task<ChatConversation> PersistConversationAsync(
-        IChatConversationRepository repository,
-        IChatConverstationParticipantRepository repositoryChatParticipant,
-        ChatMessageSideEffectWorkItem workItem,
-        CancellationToken cancellationToken)
+    /// <summary>Publishes to Kafka; after a failure Kafka is skipped for a while to avoid a timeout per message.</summary>
+    private async Task<bool> TryPublishAsync(ChatMessageSentIntegrationEvent message, CancellationToken cancellationToken)
     {
-        ChatConversation conversation;
+        if (DateTimeOffset.UtcNow < _skipKafkaUntil) return false;
 
-        if (workItem.IsNewConversation)
+        try
         {
-            workItem.Conversation.TouchLastMessage(
-                workItem.Message.Content,
-                workItem.Message.SenderUserId,
-                workItem.Message.SentAtUtc.UtcDateTime);
-
-            try
-            {
-                await repository.AddAsync(workItem.Conversation, cancellationToken);
-                await repository.SaveChangesAsync(cancellationToken);
-                conversation = workItem.Conversation;
-                // Sửa: Bỏ đoạn tự động add thêm participant thừa ở đây.
-                // workItem.Conversation khi khởi tạo qua CreateDirect/CreateGroup đã bao gồm đầy đủ Participants,
-                // và repository.AddAsync(workItem.Conversation) ở trên đã tự động lưu toàn bộ participants vào DB.
-                // Việc add thêm ở đây gây duplicate row và gán sai NickName = SenderName.
-            }
-            catch (DbUpdateException)
-            {
-                conversation = await repository.GetByConversationKeyAsync(workItem.Conversation.ConversationKey, cancellationToken)
-                    ?? throw new InvalidOperationException("Conversation could not be loaded after chat metadata persistence failed.");
-            }
+            await _publisher.PublishAsync(message, message.ConversationKey.ToString(), cancellationToken).WaitAsync(PublishTimeout, cancellationToken);
+            return true;
         }
-        else
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            conversation = await repository.GetByConversationKeyAsync(workItem.Conversation.ConversationKey, cancellationToken)
-                ?? workItem.Conversation;
-        }
-
-        conversation.TouchLastMessage(
-            workItem.Message.Content,
-            workItem.Message.SenderUserId,
-            workItem.Message.SentAtUtc.UtcDateTime);
-
-        repository.Update(conversation);
-        await repository.SaveChangesAsync(cancellationToken);
-
-        return await repository.GetByConversationKeyAsync(conversation.ConversationKey, cancellationToken)
-            ?? conversation;
-    }
-
-    private async Task PublishConversationUpdatesAsync(
-        IHubContext<ChatHub> hubContext,
-        IChatConversationSummaryBuilder summaryBuilder,
-        ChatConversation conversation,
-        ChatMessageSideEffectWorkItem workItem,
-        CancellationToken cancellationToken)
-    {
-        switch (conversation.Kind)
-        {
-            case ChatConversationKind.Direct:
-                await PublishDirectSummaryAsync(hubContext, summaryBuilder, conversation, workItem, cancellationToken);
-                break;
-            case ChatConversationKind.Group:
-                await PublishGroupSummaryAsync(hubContext, summaryBuilder, conversation, cancellationToken);
-                break;
-            case ChatConversationKind.Community:
-                var summary = await summaryBuilder.BuildAsync(conversation, workItem.Message.SenderUserId, cancellationToken);
-                await hubContext.Clients
-                    .Group(ChatHub.BuildConversationGroupName(conversation.ConversationKey))
-                    .SendAsync("chat.conversation.updated", summary, cancellationToken);
-                break;
-        }
-    }
-
-    private async Task PublishDirectSummaryAsync(
-        IHubContext<ChatHub> hubContext,
-        IChatConversationSummaryBuilder summaryBuilder,
-        ChatConversation conversation,
-        ChatMessageSideEffectWorkItem workItem,
-        CancellationToken cancellationToken)
-    {
-        var senderSummary = await summaryBuilder.BuildAsync(conversation, workItem.Message.SenderUserId, cancellationToken);
-        await hubContext.Clients
-            .Group(ChatHub.BuildUserGroupName(workItem.Message.SenderUserId.ToString()))
-            .SendAsync("chat.conversation.updated", senderSummary, cancellationToken);
-
-        if (workItem.DirectTargetUserId.HasValue)
-        {
-            var targetSummary = await summaryBuilder.BuildAsync(conversation, workItem.DirectTargetUserId.Value, cancellationToken);
-            await hubContext.Clients
-                .Group(ChatHub.BuildUserGroupName(workItem.DirectTargetUserId.Value.ToString()))
-                .SendAsync("chat.conversation.updated", targetSummary, cancellationToken);
-        }
-    }
-
-    private async Task PublishGroupSummaryAsync(
-        IHubContext<ChatHub> hubContext,
-        IChatConversationSummaryBuilder summaryBuilder,
-        ChatConversation conversation,
-        CancellationToken cancellationToken)
-    {
-        foreach (var participantId in conversation.Participants
-                     .Where(x => x.LeftAtUtc == null)
-                     .Select(x => x.UserId)
-                     .Distinct())
-        {
-            var summary = await summaryBuilder.BuildAsync(conversation, participantId, cancellationToken);
-            await hubContext.Clients
-                .Group(ChatHub.BuildUserGroupName(participantId.ToString()))
-                .SendAsync("chat.conversation.updated", summary, cancellationToken);
+            _skipKafkaUntil = DateTimeOffset.UtcNow + KafkaRetryDelay;
+            _logger.LogWarning(ex, "Kafka is unavailable; chat side effects run in-process for {Delay}.", KafkaRetryDelay);
+            return false;
         }
     }
 }

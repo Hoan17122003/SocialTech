@@ -1,40 +1,4 @@
-import { browserStorage } from '@/common/utils/browser-storage';
 import type { NotificationItem, SignalRNotificationPayload } from '@/shared/navigation/notifications/notification-center.types';
-
-const NOTIFICATION_STORAGE_KEY = 'social-tech.notifications';
-
-function formatNotificationTime(value?: string | null) {
-    if (!value) {
-        return 'Vừa xong';
-    }
-
-    const createdAt = new Date(value);
-
-    if (Number.isNaN(createdAt.getTime())) {
-        return value;
-    }
-
-    const diffMs = createdAt.getTime() - Date.now();
-    const diffMinutes = Math.round(diffMs / 60000);
-    const formatter = new Intl.RelativeTimeFormat('vi', { numeric: 'auto' });
-
-    if (Math.abs(diffMinutes) < 1) {
-        return 'Vừa xong';
-    }
-
-    if (Math.abs(diffMinutes) < 60) {
-        return formatter.format(diffMinutes, 'minute');
-    }
-
-    const diffHours = Math.round(diffMinutes / 60);
-
-    if (Math.abs(diffHours) < 24) {
-        return formatter.format(diffHours, 'hour');
-    }
-
-    const diffDays = Math.round(diffHours / 24);
-    return formatter.format(diffDays, 'day');
-}
 
 function mapNotificationType(value?: string | null): NotificationItem['type'] {
     switch (value?.toLowerCase()) {
@@ -42,17 +6,32 @@ function mapNotificationType(value?: string | null): NotificationItem['type'] {
             return 'success';
         case 'warning':
         case 'warn':
+        case 'contentrejected':
+        case 'moderationdecision':
             return 'warning';
         case 'comment':
         case 'comment-reply':
+        case 'articlecomment':
+        case 'commentreply':
             return 'comment';
         case 'article':
         case 'news':
+        case 'articlepublished':
             return 'article';
         default:
             return 'info';
     }
 }
+
+/** About a person or community, not about an article. */
+const PEOPLE_TITLES: Record<string, string> = {
+    NewFollower: 'Người theo dõi mới',
+    FollowRequest: 'Yêu cầu theo dõi',
+    FollowAccepted: 'Yêu cầu theo dõi được chấp nhận',
+    CommunityRequest: 'Yêu cầu tham gia cộng đồng',
+    CommunityAccepted: 'Đã vào cộng đồng',
+    CommunityRole: 'Vai trò mới trong cộng đồng',
+};
 
 function createNotificationId(value?: string | number) {
     if (value !== undefined && value !== null) {
@@ -66,6 +45,12 @@ function createNotificationId(value?: string | number) {
     return `${Date.now()}-${Math.random()}`;
 }
 
+/** Opens the article, at the comment when there is one. Rows from before notifications had a source go to the news list. */
+function getSourceHref({ postId, commentId }: SignalRNotificationPayload) {
+    if (!postId) return null;
+    return `/articles/${postId}${commentId ? `#comment-${commentId}` : ''}`;
+}
+
 export function toNotificationItem(payload: SignalRNotificationPayload): NotificationItem {
     const createdAt = payload.createdAtUtc ?? payload.createdAt ?? payload.sentAt ?? payload.timestamp;
     const rawMessage = (
@@ -76,6 +61,43 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
         ''
     ).trim();
 
+    if (payload.type && PEOPLE_TITLES[payload.type]) {
+        return {
+            id: createNotificationId(payload.id),
+            title: PEOPLE_TITLES[payload.type],
+            description: rawMessage,
+            createdAt: createdAt ?? null,
+            isRead: Boolean(payload.isRead),
+            type: 'info',
+            // Requests are answered on the own profile.
+            href: payload.communityId ? `/communities/${payload.communityId}` : payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
+        };
+    }
+
+    if (payload.postId) {
+        const type = mapNotificationType(payload.type);
+        const title =
+            payload.type === 'CommentReply'
+                ? 'Phản hồi bình luận'
+                : payload.type === 'ContentRejected'
+                  ? 'Nội dung không được duyệt'
+                  : payload.type === 'ModerationDecision'
+                    ? 'Quyết định kiểm duyệt'
+                  : type === 'comment'
+                    ? 'Bình luận mới'
+                    : 'Bài viết mới';
+        return {
+            id: createNotificationId(payload.id),
+            title,
+            description: rawMessage,
+            createdAt: createdAt ?? null,
+            isRead: Boolean(payload.isRead),
+            type,
+            href: getSourceHref(payload),
+        };
+    }
+
+    // The rest reads the free text of rows stored before notifications had a type and a source.
     // Check if message is a comment reply notification: "title : ... \n body : <b>Author</b> ..."
     const titleMatch = rawMessage.match(/title\s*:\s*([^"\n\r]+)/i);
     const bodyMatch = rawMessage.match(/body\s*:\s*([\s\S]+)/i);
@@ -86,10 +108,10 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
             id: createNotificationId(payload.id),
             title: payload.title?.trim() || extractedTitle || 'Phản hồi bình luận',
             description: payload.description?.trim() || extractedBody,
-            time: payload.time?.trim() || formatNotificationTime(createdAt),
+            createdAt: createdAt ?? null,
             isRead: Boolean(payload.isRead),
             type: 'comment',
-            href: payload.href ?? payload.url ?? payload.link ?? '/news',
+            href: '/news',
         };
     }
 
@@ -99,10 +121,10 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
             id: createNotificationId(payload.id),
             title: payload.title?.trim() || 'Bình luận mới',
             description: payload.description?.trim() || rawMessage,
-            time: payload.time?.trim() || formatNotificationTime(createdAt),
+            createdAt: createdAt ?? null,
             isRead: Boolean(payload.isRead),
             type: 'comment',
-            href: payload.href ?? payload.url ?? payload.link ?? '/news',
+            href: '/news',
         };
     }
 
@@ -112,10 +134,10 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
             id: createNotificationId(payload.id),
             title: payload.title?.trim() || 'Bài viết mới',
             description: payload.description?.trim() || rawMessage,
-            time: payload.time?.trim() || formatNotificationTime(createdAt),
+            createdAt: createdAt ?? null,
             isRead: Boolean(payload.isRead),
             type: 'article',
-            href: payload.href ?? payload.url ?? payload.link ?? '/news',
+            href: '/news',
         };
     }
 
@@ -125,17 +147,9 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
         id: createNotificationId(payload.id),
         title: payload.title?.trim() || (type === 'comment' ? 'Bình luận mới' : type === 'article' ? 'Bài viết mới' : 'Thông báo mới'),
         description: rawMessage,
-        time: payload.time?.trim() || formatNotificationTime(createdAt),
+        createdAt: createdAt ?? null,
         isRead: Boolean(payload.isRead),
         type,
-        href: payload.href ?? payload.url ?? payload.link ?? (type === 'article' || type === 'comment' ? '/news' : null),
+        href: (type === 'article' || type === 'comment' ? '/news' : null),
     };
-}
-
-export function readStoredNotifications() {
-    return browserStorage.getJson<NotificationItem[]>(NOTIFICATION_STORAGE_KEY, []);
-}
-
-export function writeStoredNotifications(items: NotificationItem[]) {
-    browserStorage.setJson(NOTIFICATION_STORAGE_KEY, items);
 }

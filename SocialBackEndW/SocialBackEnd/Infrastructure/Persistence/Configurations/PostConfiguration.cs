@@ -31,7 +31,13 @@ public sealed class PostConfiguration : IEntityTypeConfiguration<Post>
             .IsRequired();
 
         builder.HasIndex(x => new { x.CommunityId, x.CreatedAtUtc });
+        builder.Property(x => x.ModerationNote)
+            .HasMaxLength(500);
+
         builder.HasIndex(x => new { x.AuthorId, x.CreatedAtUtc });
+
+        // The feed is sorted by it.
+        builder.HasIndex(x => x.PublishedAtUtc);
 
         builder.HasOne(x => x.Community)
             .WithMany(x => x.Posts)

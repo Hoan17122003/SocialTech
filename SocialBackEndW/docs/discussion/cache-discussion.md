@@ -1,5 +1,7 @@
 ﻿# Cache Discussion
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Cache của bảng tin hiện tại: [bài 12](refactor-design-patterns.vi.md#bài-12).
+
 Tài liệu này tổng hợp lại cách project SocialBackEnd đang dùng cache, cách clear cache theo prefix trong Redis, và các best practice nên áp dụng khi làm việc với cache ở backend ASP.NET.
 
 ## 1. Cache trong project hiện tại

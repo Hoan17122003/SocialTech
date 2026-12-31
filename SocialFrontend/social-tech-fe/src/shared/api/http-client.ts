@@ -1,6 +1,7 @@
 import { appConfig } from '@/common/config/env';
 import { ApiError, type ApiErrorPayload } from '@/common/types/api';
 import { tokenStorage } from '@/shared/api/token-storage';
+import { isAccessTokenExpired } from '@/shared/auth/role-utils';
 import { resolveApiAuthentication } from '@/shared/security/security-resolver';
 import { globalLoadingStore } from '@/shared/ui/global-loading-store';
 
@@ -27,12 +28,30 @@ async function parseResponse<T>(response: Response): Promise<T> {
     return payload as T;
 }
 
-async function refreshAccessToken(accessToken?: string | null) {
-    if (!accessToken) {
-        tokenStorage.clear();
-        return null;
-    }
+let pendingRefresh: Promise<string | null> | null = null;
 
+/**
+ * Returns a token newer than the refused one, or null. Requests that fail together share one refresh, and a token that
+ * another request or tab already replaced is simply used.
+ */
+export async function refreshAccessToken(refusedToken: string | null) {
+    const current = tokenStorage.get();
+    if (current && current !== refusedToken) return current;
+    if (!refusedToken) return null;
+
+    pendingRefresh ??= requestAccessToken(refusedToken).finally(() => {
+        pendingRefresh = null;
+    });
+    return pendingRefresh;
+}
+
+/** For connections, which cannot repeat a refused request with a new token themselves. */
+export async function getFreshAccessToken() {
+    const token = tokenStorage.get();
+    return (isAccessTokenExpired(token) ? await refreshAccessToken(token) : token) ?? '';
+}
+
+async function requestAccessToken(accessToken: string) {
     const response = await fetch(`${appConfig.apiBaseUrl}/api/Auth/accessToken-generate`, {
         method: 'POST',
         credentials: 'include',
@@ -44,7 +63,8 @@ async function refreshAccessToken(accessToken?: string | null) {
     });
 
     if (!response.ok) {
-        tokenStorage.clear();
+        // Only 401 means that the session ended; a server that is down must not sign anyone out.
+        if (response.status === 401 && tokenStorage.get() === accessToken) tokenStorage.clear();
         return null;
     }
 
@@ -75,12 +95,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         nextHeaders.set('Content-Type', 'application/json');
     }
 
-    if (shouldAttachAuth) {
-        const token = tokenStorage.get();
+    const token = shouldAttachAuth ? tokenStorage.get() : null;
 
-        if (token) {
-            nextHeaders.set('Authorization', `Bearer ${token}`);
-        }
+    if (token) {
+        nextHeaders.set('Authorization', `Bearer ${token}`);
     }
 
     if (showGlobalLoading) {
@@ -96,8 +114,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         });
 
         if (response.status === 401 && shouldAttachAuth && retryOnUnauthorized) {
-            const accessToken = tokenStorage.get();
-            const nextToken = await refreshAccessToken(accessToken);
+            const nextToken = await refreshAccessToken(token);
 
             if (nextToken) {
                 return request<T>(path, {

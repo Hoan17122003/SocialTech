@@ -1,9 +1,11 @@
-using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SocialBackEnd.Application.Ports.Outbound.cache;
 
 namespace SocialBackEnd.Presentation.Controllers
 {
+    // The cache holds login and reset data, and clearing it slows the site down for everyone.
+    [Authorize(Roles = nameof(UserRole.Role_Admin))]
     [Route("api/[controller]")]
     [ApiController]
     public class CacheController : ControllerBase

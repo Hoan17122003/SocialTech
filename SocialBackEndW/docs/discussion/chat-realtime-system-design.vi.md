@@ -1,5 +1,7 @@
 # Chat Realtime System Design
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Thiết kế chat hiện tại: [chat-and-call-system](chat-and-call-system.vi.md).
+
 ## Muc tieu
 
 He thong chat can dap ung 3 rule nghiep vu:

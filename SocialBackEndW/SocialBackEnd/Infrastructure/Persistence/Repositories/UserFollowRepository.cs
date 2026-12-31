@@ -1,3 +1,5 @@
+using SocialBackEnd.Common.Models;
+using SocialBackEnd.Common.DTOs;
 using System;
 using Microsoft.EntityFrameworkCore;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -81,6 +83,57 @@ public class UserFollowRepository : RepositoryBase<UserFollow>, IUserFollowRepos
 
     }
 
+    /// <inheritdoc />
+    public async Task<bool> AddRequestAsync(int requesterId, int targetId, CancellationToken cancellationToken = default)
+    {
+        var own = _context.FollowRequests.Where(x => x.RequesterId == requesterId && x.TargetId == targetId);
+        if (await own.AnyAsync(cancellationToken)) return false;
+        _context.FollowRequests.Add(new FollowRequest { RequesterId = requesterId, TargetId = targetId });
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // A second click was faster and inserted the row.
+            if (!await own.AnyAsync(cancellationToken)) throw;
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RemoveRequestAsync(int requesterId, int targetId, CancellationToken cancellationToken = default)
+        => await _context.FollowRequests.Where(x => x.RequesterId == requesterId && x.TargetId == targetId).ExecuteDeleteAsync(cancellationToken) > 0;
+
+    /// <inheritdoc />
+    public Task<List<DetailUserFollow>> GetRequestersAsync(int userId, Paganation paganation, CancellationToken cancellationToken = default)
+    {
+        var (skip, take) = paganation.ToRange();
+        return _context.FollowRequests
+            .Where(x => x.TargetId == userId)
+            .OrderBy(x => x.Id)
+            .Skip(skip)
+            .Take(take)
+            .Select(x => new DetailUserFollow(x.Requester.PublicId, x.Requester.ProfileImageUrl ?? string.Empty, x.Requester.DisplayName))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task AcceptAllRequestsAsync(int userId, CancellationToken cancellationToken = default)
+    {
+        var requests = await _context.FollowRequests.Where(x => x.TargetId == userId).ToListAsync(cancellationToken);
+        var requesterIds = requests.Select(x => x.RequesterId).ToList();
+        var existing = await _context.UserFollows
+            .Where(x => x.FollowingId == userId && requesterIds.Contains(x.FollowerId))
+            .Select(x => x.FollowerId)
+            .ToListAsync(cancellationToken);
+        _context.UserFollows.AddRange(requests
+            .Where(x => !existing.Contains(x.RequesterId))
+            .Select(x => new UserFollow { FollowerId = x.RequesterId, FollowingId = userId }));
+        _context.FollowRequests.RemoveRange(requests);
+    }
+
     public Task<bool> IsFollowingAsync(int followerId, int followingId, CancellationToken cancellationToken = default)
     {
         return _context.UserFollows
@@ -110,12 +163,34 @@ public class UserFollowRepository : RepositoryBase<UserFollow>, IUserFollowRepos
             .ToListAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<List<int>> GetFollowerIdsAsync(int userId, int afterFollowerId, int take, CancellationToken cancellationToken = default)
+        => _context.UserFollows
+            .Where(x => x.FollowingId == userId && x.FollowerId > afterFollowerId)
+            .OrderBy(x => x.FollowerId)
+            .Take(take)
+            .Select(x => x.FollowerId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public Task<List<int>> GetContactableIdsAsync(int userId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken = default)
+        => _context.UserFollows
+            .AsNoTracking()
+            .Where(f => f.FollowerId == userId
+                        && candidateIds.Contains(f.FollowingId)
+                        && _context.UserFollows.Any(back => back.FollowerId == f.FollowingId && back.FollowingId == userId)
+                        && !_context.UserBlocks.Any(b => (b.BlockerId == userId && b.BlockedId == f.FollowingId) || (b.BlockerId == f.FollowingId && b.BlockedId == userId)))
+            .Select(f => f.FollowingId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
     public async Task<List<User>> SearchTwoWayFollowersAsync(int userId, string query, CancellationToken cancellationToken = default)
     {
         var queryable = _usersContext
             .AsNoTracking()
             .Where(u => _context.UserFollows.Any(f => f.FollowerId == userId && f.FollowingId == u.Id)
-                     && _context.UserFollows.Any(f => f.FollowerId == u.Id && f.FollowingId == userId));
+                     && _context.UserFollows.Any(f => f.FollowerId == u.Id && f.FollowingId == userId)
+                     && !_context.UserBlocks.Any(b => (b.BlockerId == userId && b.BlockedId == u.Id) || (b.BlockerId == u.Id && b.BlockedId == userId)));
 
         if (!string.IsNullOrWhiteSpace(query))
         {

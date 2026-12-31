@@ -1,119 +1,30 @@
 'use client';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
+import Link from 'next/link';
+import { useEffect, useState, useRef } from 'react';
 import { formatDateTime } from '@/common/utils/format-date';
+import { APP_ROUTES } from '@/common/constants/app-routes';
 import { ApiError } from '@/common/types/api';
 import { articlesApi } from '@/features/articles/articles-api';
 import CommentComposer from './comment-article/comment-composer';
-import { createNotificationHubConnection } from '@/shared/api/realtime-client';
-import { publicIdStorage } from '@/shared/api/public-id-storage';
-import { usersApi } from '@/features/users/users-api';
-import type { ArticleDetail, CommentOfArticleModelView, RealtimeCommentPayload, RequestWriteComment } from '@/features/articles/contracts';
+import { CommentActions } from './comment-article/comment-actions';
+import { ArticleStateNote } from './article-state-note';
+import { ContentDialog } from '@/features/moderation/components/content-dialog';
+import { useArticleComments, type ReplyTarget } from './comment-article/use-article-comments';
+import { LOCKED, type ArticleDetail, type RequestWriteComment } from '@/features/articles/contracts';
 import { Card } from '@/shared/ui/card';
 import { EmptyState } from '@/shared/ui/empty-state';
 import { SectionShell } from '@/shared/ui/section-shell';
 import { AvatarImage } from '@/shared/ui/avatar-image';
 
-type NormalizedComment = {
-    id: string | number;
-    authorName: string;
-    authorAvatar: string | null;
-    authorPublicId?: number | null;
-    content: string;
-    attachments: string[];
-    createDate: string;
-    isPermissionEdit?: boolean;
-    isOptimistic?: boolean;
-};
-
-function normalizeApiComment(raw: CommentOfArticleModelView, index: number): NormalizedComment {
-    const authorName = raw.authorOfComment?.nameAuthor || 'Người dùng';
-    const authorAvatar = raw.authorOfComment?.avatarAuthor || null;
-    const authorPublicId = raw.authorOfComment?.authorPublicId ?? null;
-    const content = raw.content || '';
-    const attachments = raw.attachments || [];
-    const createDate = raw.createDate || new Date().toISOString();
-
-    return {
-        id: raw.id ?? `api-${authorPublicId ?? index}-${createDate}-${content.slice(0, 10)}`,
-        authorName,
-        authorAvatar,
-        authorPublicId,
-        content,
-        attachments,
-        createDate,
-        isPermissionEdit: Boolean(raw.isPermissionEdit),
-        isOptimistic: false,
-    };
-}
-
-function normalizeRealtimeComment(payload: RealtimeCommentPayload | any): NormalizedComment {
-    const authorName =
-        payload.authorDisplayName ??
-        payload.authorOfComment?.nameAuthor ??
-        payload.nameAuthor ??
-        payload.NameAuthor ??
-        'Người dùng';
-
-    const authorAvatar =
-        payload.authorAvatarUrl ??
-        payload.authorOfComment?.avatarAuthor ??
-        payload.avatarAuthor ??
-        payload.avatar ??
-        null;
-
-    const authorPublicId =
-        payload.authorId ??
-        payload.authorOfComment?.authorPublicId ??
-        payload.authorPublicId ??
-        null;
-
-    const content = payload.body ?? payload.content ?? payload.Body ?? payload.Content ?? '';
-    const attachments = payload.attachments ?? payload.Attachments ?? [];
-    const createDate =
-        payload.createdAtUtc ??
-        payload.createDate ??
-        payload.createdAt ??
-        payload.CreateDate ??
-        new Date().toISOString();
-
-    return {
-        id: payload.id ?? payload.commentId ?? payload.CommentId ?? `rt-${Date.now()}-${Math.random()}`,
-        authorName,
-        authorAvatar,
-        authorPublicId,
-        content,
-        attachments,
-        createDate,
-        isPermissionEdit: Boolean(payload.isPermissionEdit),
-        isOptimistic: false,
-    };
-}
-
 export function ArticleDetailCard({ articleId }: { articleId: number }) {
     const [article, setArticle] = useState<ArticleDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [comments, setComments] = useState<NormalizedComment[]>([]);
-    const [isLoadingComments, setIsLoadingComments] = useState(false);
+    const { comments, isLoading: isLoadingComments, hasMore, isLoadingMore, loadMore, myProfile, submit, resubmit } = useArticleComments(articleId);
+    const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+    const [isReporting, setIsReporting] = useState(false);
     const [popup, setPopup] = useState<string | null>(null);
     const commentsRef = useRef<HTMLDivElement | null>(null);
-    const [myProfile, setMyProfile] = useState<any | null>(null);
-    const localCommentIdRef = useRef<string | null>(null);
-
-    const loadComments = useCallback(async () => {
-        setIsLoadingComments(true);
-        try {
-            const resp = await articlesApi.getComments(articleId, { page: 1, limit: 50 });
-            const data = (resp as any)?.data ?? (resp as any);
-            const rawList: CommentOfArticleModelView[] = Array.isArray(data) ? data : data?.items ?? [];
-            const normalizedList = rawList.map((item, idx) => normalizeApiComment(item, idx));
-            setComments(normalizedList);
-        } catch (err) {
-            console.error('Failed loading comments', err);
-        } finally {
-            setIsLoadingComments(false);
-        }
-    }, [articleId]);
 
     useEffect(() => {
         let isMounted = true;
@@ -132,158 +43,44 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
             }
         }
 
-        async function loadMyProfile() {
-            try {
-                const publicId = publicIdStorage.get();
-                if (!publicId) return;
-                const resp = await usersApi.getProfile(publicId);
-                if (isMounted) {
-                    setMyProfile(resp.data ?? null);
-                }
-            } catch {
-                // ignore
-            }
-        }
-
         void loadArticle();
-        void loadMyProfile();
-        void loadComments();
 
         return () => {
             isMounted = false;
         };
-    }, [articleId, loadComments]);
-
-    // Realtime comments subscription via SignalR NotificationHub
-    useEffect(() => {
-        const connection = createNotificationHubConnection();
-        let hasStarted = false;
-        let isDisposed = false;
-
-        const handleCommentCreated = (payload: any) => {
-            if (isDisposed || !payload) return;
-
-            try {
-                const eventArticleId = payload.postId ?? payload.ArticleId ?? payload.articleId ?? payload.articleID;
-                if (eventArticleId && Number(eventArticleId) !== Number(articleId)) {
-                    return;
-                }
-
-                const newComment = normalizeRealtimeComment(payload);
-
-                setComments((current) => {
-                    // Check if matching optimistic comment exists and replace it
-                    const localId = localCommentIdRef.current;
-                    if (localId) {
-                        const localIndex = current.findIndex((c) => c.id === localId);
-                        if (localIndex !== -1) {
-                            const next = [...current];
-                            next[localIndex] = newComment;
-                            localCommentIdRef.current = null;
-                            return next;
-                        }
-                    }
-
-                    // Avoid duplicate comments by ID or same content+author timestamp
-                    const alreadyExists = current.some(
-                        (c) =>
-                            c.id === newComment.id ||
-                            (c.content === newComment.content &&
-                                c.authorName === newComment.authorName &&
-                                Math.abs(new Date(c.createDate).getTime() - new Date(newComment.createDate).getTime()) < 3000),
-                    );
-
-                    if (alreadyExists) {
-                        return current;
-                    }
-
-                    // Prepend new realtime comment to top
-                    return [newComment, ...current];
-                });
-            } catch (err) {
-                console.error('Failed handling realtime commentCreated event', err);
-            }
-        };
-
-        connection.on('commentCreated', handleCommentCreated);
-
-        async function start() {
-            try {
-                await connection.start();
-                hasStarted = true;
-
-                // Join both post group and comment display group for realtime broadcast
-                try {
-                    await connection.invoke('JoinPostGroup', Number(articleId));
-                } catch (err) {
-                    console.warn(`Failed to join post group for article ${articleId}`, err);
-                }
-
-                try {
-                    await connection.invoke('JoinCommentDisplayGroup', Number(articleId));
-                } catch (err) {
-                    console.warn(`Failed to join comment display group for article ${articleId}`, err);
-                }
-            } catch (err) {
-                console.warn('Notification hub connection failed in ArticleDetailCard', err);
-            }
-        }
-
-        void start();
-
-        return () => {
-            isDisposed = true;
-            connection.off('commentCreated', handleCommentCreated);
-
-            if (hasStarted) {
-                connection
-                    .invoke('LeavePostGroup', Number(articleId))
-                    .catch((err) => console.warn(`Failed to leave post group ${articleId}`, err));
-
-                connection
-                    .invoke('LeaveCommentDisplayGroup', Number(articleId))
-                    .catch((err) => console.warn(`Failed to leave comment display group ${articleId}`, err));
-
-                void connection.stop().catch((err) => {
-                    console.error('Failed to stop notification hub connection', err);
-                });
-            }
-        };
     }, [articleId]);
 
+    // A notification links to "#comment-12"; the browser looked for it before the comments were loaded.
+    useEffect(() => {
+        if (!article || isLoadingComments) return;
+        const target = document.getElementById(window.location.hash.slice(1));
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'center' });
+    }, [article, isLoadingComments]);
+
     const handlePostComment = async (payload: RequestWriteComment) => {
-        const localId = `local-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`;
-        const localComment: NormalizedComment = {
-            id: localId,
-            authorName: myProfile?.displayName ?? 'Bạn',
-            authorAvatar: myProfile?.profileImageUrl ?? null,
-            content: payload.body,
-            attachments: [],
-            createDate: new Date().toISOString(),
-            isOptimistic: true,
-        };
-
-        localCommentIdRef.current = localId;
-        setComments((current) => [localComment, ...current]);
-
         try {
             setPopup('Đang gửi bình luận...');
-            await articlesApi.comment(articleId, {
-                body: payload.body,
-                status: 1,
-                depth: payload.depth ?? 0,
-                parentCommentId: payload.parentCommentId ?? null,
-                attachments: payload.attachments ?? [],
-            });
-
+            await submit(payload, replyTo);
+            setReplyTo(null);
             setPopup('Đã gửi bình luận');
             commentsRef.current?.scrollIntoView({ behavior: 'smooth' });
         } catch (err) {
             console.error('Failed to post comment', err);
-            setPopup('Không gửi được bình luận');
-            setComments((current) => current.filter((c) => c.id !== localId));
-            localCommentIdRef.current = null;
+            setPopup(err instanceof ApiError ? err.message : 'Không gửi được bình luận');
+            throw err;
         } finally {
+            window.setTimeout(() => setPopup(null), 3000);
+        }
+    };
+
+    const handleSave = async () => {
+        if (!article) return;
+        try {
+            await articlesApi.setSaved(articleId, !article.isSaved);
+            setArticle({ ...article, isSaved: !article.isSaved });
+        } catch (err) {
+            setPopup(err instanceof ApiError ? err.message : 'Không thể lưu bài viết. Vui lòng thử lại.');
             window.setTimeout(() => setPopup(null), 3000);
         }
     };
@@ -317,6 +114,8 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                     {popup}
                 </div>
             )}
+
+            {isReporting && <ContentDialog kind="report" target={{ articleId }} onClose={() => setIsReporting(false)} />}
 
             <SectionShell
                 eyebrow="Article Engine / View"
@@ -356,9 +155,33 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                             </div>
                             <div>
                                 <p className="text-sm font-bold text-[var(--foreground)] leading-none">{article.nameAuthor}</p>
-                                <p className="text-[11px] text-[var(--muted)] mt-1.5">Xuất bản lúc {formatDateTime(article.createDate)}</p>
+                                <p className="text-[11px] text-[var(--muted)] mt-1.5">Xuất bản lúc {formatDateTime(article.createDate)}
+                                    {article.communityId && (
+                                        <>
+                                            {' trong '}
+                                            <Link href={`${APP_ROUTES.communities}/${article.communityId}`} className="font-bold hover:text-[var(--accent)]">
+                                                {article.communityName}
+                                            </Link>
+                                        </>
+                                    )}
+                                </p>
+                            </div>
+                            <div className="ml-auto flex gap-4 text-xs font-bold text-[var(--muted)]">
+                                <button type="button" aria-pressed={article.isSaved} onClick={() => void handleSave()} className="cursor-pointer hover:text-[var(--accent)]">
+                                    {article.isSaved ? 'Bỏ lưu' : 'Lưu bài'}
+                                </button>
+                                {article.isPermissionEdit ? (
+                                    <Link href={`/article/${articleId}/update`} className="hover:text-[var(--accent)]">
+                                        Sửa
+                                    </Link>
+                                ) : (
+                                    <button type="button" onClick={() => setIsReporting(true)} className="cursor-pointer hover:text-[var(--accent)]">
+                                        Báo cáo
+                                    </button>
+                                )}
                             </div>
                         </div>
+                        <ArticleStateNote article={article} />
                     </div>
 
                     {/* Article Content */}
@@ -420,6 +243,7 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                 </h3>
                                 <span className="inline-flex items-center justify-center rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-xs font-bold text-[var(--accent)]">
                                     {comments.length}
+                                    {hasMore && '+'}
                                 </span>
                             </div>
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-500">
@@ -429,11 +253,17 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                         </div>
 
                         <div className="space-y-4">
-                            <CommentComposer
-                                authorAvatar={myProfile?.profileImageUrl}
-                                authorName={myProfile?.displayName}
-                                onSubmit={handlePostComment}
-                            />
+                            {article.status === LOCKED ? (
+                                <p className="text-sm text-[var(--muted)]">Bài viết đã bị khóa bình luận.</p>
+                            ) : (
+                                <CommentComposer
+                                    authorAvatar={myProfile?.profileImageUrl}
+                                    authorName={myProfile?.displayName}
+                                    replyToName={replyTo?.authorName}
+                                    onCancelReply={() => setReplyTo(null)}
+                                    onSubmit={handlePostComment}
+                                />
+                            )}
 
                             <div className="mt-6 space-y-3">
                                 {isLoadingComments ? (
@@ -458,8 +288,10 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                         return (
                                             <div
                                                 key={comment.id}
-                                                className={`flex gap-3.5 items-start p-4 rounded-2xl border transition-all ${
-                                                    comment.isOptimistic
+                                                id={`comment-${comment.id}`}
+                                                tabIndex={-1}
+                                                className={`scroll-mt-24 outline-none focus:ring-2 focus:ring-[var(--accent)] flex gap-3.5 items-start p-4 rounded-2xl border transition-all ${
+                                                    comment.isPending
                                                         ? 'bg-[var(--accent)]/5 border-[var(--accent)]/30 opacity-75'
                                                         : 'bg-[var(--background-soft)] border-[var(--line)] hover:border-[var(--accent)]/20'
                                                 }`}
@@ -480,6 +312,9 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                                             {formatDateTime(comment.createDate)}
                                                         </span>
                                                     </div>
+                                                    {comment.replyToName && (
+                                                        <p className="mt-0.5 text-[11px] text-[var(--muted)]">↩ Trả lời {comment.replyToName}</p>
+                                                    )}
                                                     <p className="mt-1.5 text-xs sm:text-sm text-[var(--foreground)] whitespace-pre-wrap leading-relaxed">
                                                         {comment.content}
                                                     </p>
@@ -499,6 +334,15 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                                             ))}
                                                         </div>
                                                     )}
+                                                    <CommentActions
+                                                        comment={comment}
+                                                        isLocked={article.status === LOCKED}
+                                                        onResubmit={resubmit}
+                                                        onReply={() => {
+                                                            setReplyTo(comment);
+                                                            commentsRef.current?.scrollIntoView({ behavior: 'smooth' });
+                                                        }}
+                                                    />
                                                 </div>
                                             </div>
                                         );
@@ -507,6 +351,16 @@ export function ArticleDetailCard({ articleId }: { articleId: number }) {
                                     <div className="rounded-2xl border border-dashed border-[var(--line)] p-8 text-center text-xs text-[var(--muted)]">
                                         Chưa có bình luận nào. Hãy là người đầu tiên bình luận bài viết này!
                                     </div>
+                                )}
+                                {hasMore && (
+                                    <button
+                                        type="button"
+                                        disabled={isLoadingMore}
+                                        onClick={() => void loadMore()}
+                                        className="w-full cursor-pointer py-2 text-xs font-bold text-[var(--accent)] hover:underline disabled:opacity-50"
+                                    >
+                                        {isLoadingMore ? 'Đang tải...' : 'Xem bình luận cũ hơn'}
+                                    </button>
                                 )}
                             </div>
                         </div>

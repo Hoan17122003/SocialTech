@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using SocialBackEnd.Application.Features.Auth;
 using SocialBackEnd.Application.Ports.Outbound.cache;
 using SocialBackEnd.Common.Models;
 using SocialBackEnd.Common.Constants;
@@ -87,7 +88,7 @@ public static class SecurityConfigurationExtensions
 
                         return Task.CompletedTask;
                     },
-                    OnTokenValidated = context =>
+                    OnTokenValidated = async context =>
                     {
                         // resolve service ở runtime để tránh lỗi khởi động DI 
                         var cacheInternal = context.HttpContext.RequestServices.GetRequiredService<ICacheInternal>();
@@ -103,14 +104,16 @@ public static class SecurityConfigurationExtensions
                         {
                             jwt = context.HttpContext.Request.Query["access_token"].ToString();
                         }
-                        // var email = context.Principal?.FindFirstValue(ClaimTypes.Email);
-                        var tokenOfBlackList = cacheInternal.GetAsync<string>($"blacklist_token:{userId}@{jwt}").Result;
-                        if (tokenOfBlackList != null)
-                        {
+                        // Awaited, not .Result: this runs on every request and would block a thread while Redis answers.
+                        // Both at once, because every request waits for them.
+                        var isLoggedOut = cacheInternal.GetAsync<string>(AuthKeys.RevokedAccessToken(userId, jwt));
+                        var validFrom = await cacheInternal.GetAsync<long?>(AuthKeys.TokensValidFrom(userId));
+                        if (await isLoggedOut is not null)
                             context.Fail("Token is blacklisted.");
-                            return Task.CompletedTask;
-                        }
-                        return Task.CompletedTask;
+                        // Tokens without the claim come from an older version, so they are older than any password change.
+                        else if (validFrom is not null
+                            && !(long.TryParse(context.Principal?.FindFirstValue(JwtTokenService.IssuedAtMilliseconds), out var issuedAt) && issuedAt >= validFrom))
+                            context.Fail("Token was revoked.");
                     },
                     OnAuthenticationFailed = context => Task.CompletedTask,
                     OnChallenge = context => Task.CompletedTask

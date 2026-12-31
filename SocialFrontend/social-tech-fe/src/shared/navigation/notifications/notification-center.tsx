@@ -10,10 +10,12 @@ export function NotificationCenter() {
         displayNotifications,
         dismissToast,
         handleClearAll,
+        handleLoadOlder,
+        hasOlder,
         handleMarkAllRead,
         handleNotificationClick,
         handleNotificationPanelToggle,
-        handleToggleRead,
+        handleMarkRead,
         isNotifOpen,
         notifRef,
         toastNotifications,
@@ -33,16 +35,18 @@ export function NotificationCenter() {
             <div className="relative" ref={notifRef}>
                 <NotificationBellButton
                     isOpen={isNotifOpen}
-                    onClick={() => void handleNotificationPanelToggle()}
+                    onClick={handleNotificationPanelToggle}
                     unreadCount={unreadCount}
                 />
                 <NotificationPanel
                     isOpen={isNotifOpen}
+                    hasOlder={hasOlder}
+                    onLoadOlder={() => void handleLoadOlder()}
                     items={displayNotifications}
-                    onClearAll={handleClearAll}
+                    onClearAll={() => void handleClearAll()}
                     onItemClick={handleNotificationClick}
                     onMarkAllRead={() => void handleMarkAllRead()}
-                    onToggleRead={handleToggleRead}
+                    onMarkRead={(id) => void handleMarkRead([id])}
                     unreadCount={unreadCount}
                 />
             </div>

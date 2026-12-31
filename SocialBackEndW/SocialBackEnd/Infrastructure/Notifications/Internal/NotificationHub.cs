@@ -1,19 +1,22 @@
+using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using SocialBackEnd.Application.Ports.Inbound.notification;
+using Microsoft.AspNetCore.Mvc;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Notifications.Commands;
+using SocialBackEnd.Application.Features.Notifications.Queries;
+using SocialBackEnd.Common.DTOs.Notification;
 
 namespace SocialBackEnd.Infrastructure.Notifications.Internal;
 
 [Authorize]
 public class NotificationHub : Hub
 {
-    private readonly INotification _notificationService;
     private readonly ILogger<NotificationHub> _logger;
 
-    public NotificationHub(INotification notificationService, ILogger<NotificationHub> logger)
+    public NotificationHub(ILogger<NotificationHub> logger)
     {
-        _notificationService = notificationService ?? throw new ArgumentNullException(nameof(notificationService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -45,25 +48,26 @@ public class NotificationHub : Hub
         await base.OnDisconnectedAsync(exception);
     }
 
-    public Task<IReadOnlyList<Common.DTOs.Notification.NotificationDto>> GetMyNotifications()
-    {
-        var userId = GetRequiredUserId();
-        return _notificationService.GetNotificationsAsync(userId, Context.ConnectionAborted);
-    }
+    public Task<IReadOnlyList<NotificationDto>> GetMyNotifications(
+        [FromServices] IQueryHandler<GetNotificationsQuery, IReadOnlyList<NotificationDto>> handler)
+        => handler.HandleAsync(new GetNotificationsQuery(GetRequiredUserId()), Context.ConnectionAborted);
 
-    public Task<IReadOnlyList<int>> MarkNotificationAsRead(List<int> notificationIds)
-    {
-        var userId = GetRequiredUserId();
-        if (!int.TryParse(userId, out var userIdInt))
-        {
-            throw new HubException("Invalid user id.");
-        }
-        return _notificationService.MarkAsReadAsync(userIdInt, notificationIds, Context.ConnectionAborted);
-    }
+    public Task<IReadOnlyList<int>> MarkNotificationAsRead(
+        List<int> notificationIds, [FromServices] ICommandHandler<MarkNotificationsReadCommand, IReadOnlyList<int>> handler)
+        => handler.HandleAsync(new MarkNotificationsReadCommand(GetRequiredUserId(), notificationIds), Context.ConnectionAborted);
 
-    public Task JoinPostGroup(int postId)
+    public Task ClearMyNotifications([FromServices] ICommandHandler<ClearNotificationsCommand, Unit> handler)
+        => handler.HandleAsync(new ClearNotificationsCommand(GetRequiredUserId()), Context.ConnectionAborted);
+
+    /// <summary>The page before the oldest notification the client has.</summary>
+    public Task<IReadOnlyList<NotificationDto>> GetOlderNotifications(
+        int beforeId, [FromServices] IQueryHandler<GetNotificationsQuery, IReadOnlyList<NotificationDto>> handler)
+        => handler.HandleAsync(new GetNotificationsQuery(GetRequiredUserId(), beforeId), Context.ConnectionAborted);
+
+    public async Task JoinPostGroup(int postId, [FromServices] IArticleReadStore articles)
     {
-        return Groups.AddToGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
+        await EnsureVisibleAsync(postId, articles);
+        await Groups.AddToGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
     }
 
     public Task LeavePostGroup(int postId)
@@ -71,9 +75,10 @@ public class NotificationHub : Hub
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, GetPostGroupName(postId));
     }
 
-    public Task JoinCommentDisplayGroup(int postId)
+    public async Task JoinCommentDisplayGroup(int postId, [FromServices] IArticleReadStore articles)
     {
-        return Groups.AddToGroupAsync(Context.ConnectionId, GetCommentDisplayGroupName(postId));
+        await EnsureVisibleAsync(postId, articles);
+        await Groups.AddToGroupAsync(Context.ConnectionId, GetCommentDisplayGroupName(postId));
     }
 
     public Task LeaveCommentDisplayGroup(int postId)
@@ -87,16 +92,14 @@ public class NotificationHub : Hub
 
     public static string GetCommentDisplayGroupName(int postId) => $"post:{postId}:comment-display";
 
-    private string GetRequiredUserId()
+    /// <summary>New comments are sent to these groups, and not everyone may read them.</summary>
+    private async Task EnsureVisibleAsync(int postId, IArticleReadStore articles)
     {
-        var userId = GetCurrentUserId();
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            throw new HubException("Unauthorized connection.");
-        }
-
-        return userId;
+        if (!await articles.IsVisibleAsync(postId, GetRequiredUserId(), Context.ConnectionAborted)) throw new HubException("Bài viết không tồn tại.");
     }
+
+    private int GetRequiredUserId()
+        => int.TryParse(GetCurrentUserId(), out var userId) ? userId : throw new HubException("Unauthorized connection.");
 
     private string? GetCurrentUserId()
     {

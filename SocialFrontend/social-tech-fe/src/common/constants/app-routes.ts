@@ -7,5 +7,7 @@ export const APP_ROUTES = {
     featureHand: '/feature-hand',
     chat: '/chat',
     news: '/news',
+    communities: '/communities',
+    moderation: '/moderation',
     profile: '/profile',
 } as const;
