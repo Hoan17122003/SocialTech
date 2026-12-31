@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -56,6 +57,9 @@ public sealed class ContentTestContext : IDisposable
     public Queue<IntegrationEventEnvelope> Broker { get; } = [];
     public KafkaEventConsumer Consumer { get; }
 
+    /// <summary>Runs once, after a use case read its data and before it saves: the gap in which others can interfere.</summary>
+    public Func<Task>? BeforeNextSave { get; set; }
+
     public ContentTestContext()
     {
         _connection.Open();
@@ -77,9 +81,9 @@ public sealed class ContentTestContext : IDisposable
 
         _services = new ServiceCollection()
             .AddLogging()
-            .AddDbContext<AppDbContext>(options => _ = MySqlServer is null
+            .AddDbContext<AppDbContext>(options => _ = (MySqlServer is null
                 ? options.UseSqlite(_connection)
-                : options.UseMySQL($"{MySqlServer};database={_database}"))
+                : options.UseMySQL($"{MySqlServer};database={_database}")).AddInterceptors(new BeforeSaveInterceptor(this)))
             .AddUseCases(typeof(Program).Assembly)
             .AddApplicationServices()
             .AddScoped<IUnitOfWork, UnitOfWork>()
@@ -161,6 +165,19 @@ public sealed class ContentTestContext : IDisposable
         Consumer.Dispose();
         _services.Dispose();
         _connection.Dispose();
+    }
+}
+
+/// <summary>Calls <see cref="ContentTestContext.BeforeNextSave"/>.</summary>
+internal sealed class BeforeSaveInterceptor(ContentTestContext context) : SaveChangesInterceptor
+{
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        var action = context.BeforeNextSave;
+        // Cleared first, because the action saves too.
+        context.BeforeNextSave = null;
+        if (action is not null) await action();
+        return result;
     }
 }
 

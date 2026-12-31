@@ -129,6 +129,28 @@ public sealed class ContentTests : IDisposable
         Assert.Equal(PostStatus.RemovedByModerator, Article(id).Status);
     }
 
+    /// <summary>The same for a comment: approving the old text in the middle of an edit must not publish the new text.</summary>
+    [Fact]
+    public async Task Approval_during_a_comment_edit_does_not_publish_the_edit()
+    {
+        var articleId = await CreateAsync();
+        await _context.DeliverAsync();
+        var comment = await CommentAsync(articleId);
+        _context.Moderator.ReviewAsync(default!).ReturnsForAnyArgs(call => new ModerationVerdict(call.ArgAt<ContentToReview>(0).Body != "xấu", ""));
+        CommentStatus Status() => _context.Query(db => db.Comments.Single(x => x.Id == comment.Id).Status);
+
+        _context.BeforeNextSave = async () =>
+        {
+            await _context.DeliverAsync();
+            Assert.Equal(CommentStatus.Published, Status());
+        };
+        await _context.SendAsync<UpdateCommentCommand, CommentView>(new(2, comment.Id, new RequestUpdateComment { Body = "xấu" }));
+
+        Assert.Equal(CommentStatus.PendingReview, Status());
+        await _context.DeliverAsync();
+        Assert.Equal(CommentStatus.RemovedByModerator, Status());
+    }
+
     /// <summary>With the AI down the content stays hidden, is retried and finally parked, never published unchecked.</summary>
     [Fact]
     public async Task Failing_check_does_not_publish()
