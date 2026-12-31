@@ -4,9 +4,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Auth;
 using SocialBackEnd.Application.Features.Auth.Commands;
 using SocialBackEnd.Application.Features.Users.Commands;
 using SocialBackEnd.Application.Features.Users.Queries;
+using SocialBackEnd.Common.DTOs.Mail;
 using SocialBackEnd.Common.DTOs.User;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
@@ -27,7 +29,22 @@ public sealed class AccountTests : IDisposable
 
     public void Dispose() => _context.Dispose();
 
-    private Task<Unit> CreateAsync() => _context.SendAsync<CreateUserCommand, Unit>(new(new RequestCreateAccount { Username = "an", DisplayName = "An", Email = Email, Password = "Old-pass1" }));
+    private Task<Unit> SignUpAsync() => _context.SendAsync<CreateUserCommand, Unit>(new(new RequestCreateAccount { Username = "an", DisplayName = "An", Email = Email, Password = "Old-pass1" }));
+
+    /// <summary>Signs up and opens the link in the mail.</summary>
+    private async Task CreateAsync()
+    {
+        await SignUpAsync();
+        await _context.SendAsync<VerifyEmailCommand, Unit>(new(await ReadVerificationTokenAsync()));
+    }
+
+    private async Task<string> ReadVerificationTokenAsync()
+    {
+        WelcomeEmailModel? email = null;
+        await _context.Emails.SendEmailAsync(Email, Arg.Do<WelcomeEmailModel>(x => email = x), Arg.Any<CancellationToken>());
+        await _context.DeliverAsync();
+        return email!.VerifyLink.Split('/')[^1];
+    }
 
     private Task<LoginResult> LoginAsync(string password = "Old-pass1") => _context.SendAsync<LoginCommand, LoginResult>(new(Email, password, "ip"));
 
@@ -47,14 +64,68 @@ public sealed class AccountTests : IDisposable
         public Application.Ports.Outbound.Security.UserIdentity Value => new(Id.ToString(), Email, [], []);
     }
 
-    /// <summary>The account and its welcome email belong together; the same email cannot be used twice.</summary>
+    /// <summary>The account and its email belong together; the same address cannot be used twice, and no stored event holds the link.</summary>
     [Fact]
-    public async Task Sign_up_sends_one_welcome_email()
+    public async Task Sign_up_sends_one_verification_email()
+    {
+        await SignUpAsync();
+        await Assert.ThrowsAsync<ConflicException>(SignUpAsync);
+        await _context.RelayAsync();
+        var sent = Assert.Single(_context.Broker);
+        Assert.Equal(nameof(EmailVerificationRequestedIntegrationEvent), sent.EventType);
+        Assert.DoesNotContain("http", sent.Payload);
+    }
+
+    /// <summary>Nobody can use an account under an address they cannot read; a wrong password learns nothing about that.</summary>
+    [Fact]
+    public async Task Login_needs_a_verified_email()
+    {
+        await SignUpAsync();
+        await Assert.ThrowsAsync<ForbiddenException>(() => LoginAsync());
+        await Assert.ThrowsAsync<UnauthorizedException>(() => LoginAsync("wrong"));
+        await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<VerifyEmailCommand, Unit>(new("made-up")));
+
+        var token = await ReadVerificationTokenAsync();
+        Assert.DoesNotContain(token, string.Join(' ', _context.Cache.Values));
+        await _context.SendAsync<VerifyEmailCommand, Unit>(new(token));
+        await LoginAsync();
+    }
+
+    /// <summary>Clicking "send again" many times does not fill a mailbox, and an unknown address gives the same answer.</summary>
+    [Fact]
+    public async Task Verification_email_can_be_sent_again()
+    {
+        Task<Unit> Resend(string email) => _context.SendAsync<ResendVerificationCommand, Unit>(new(email));
+        await SignUpAsync();
+        await _context.DeliverAsync();
+        await Resend(Email);
+        await Resend(Email);
+        await Resend("nobody@test.local");
+        await _context.RelayAsync();
+        Assert.Single(_context.Broker);
+
+        await _context.SendAsync<VerifyEmailCommand, Unit>(new(await ReadVerificationTokenAsync()));
+        await Resend(Email);
+        Assert.Equal(0, await _context.RelayAsync());
+    }
+
+    /// <summary>A role change is in the next token, and tokens with the old role are refused from now on.</summary>
+    [Fact]
+    public async Task Moderator_role_applies_at_once()
     {
         await CreateAsync();
-        await Assert.ThrowsAsync<ConflicException>(CreateAsync);
-        await _context.RelayAsync();
-        Assert.Equal(nameof(WelcomeEmailRequestedIntegrationEvent), Assert.Single(_context.Broker).EventType);
+        var session = await LoginAsync();
+        var user = _context.Query(db => db.Users.Single(x => x.Email == Email));
+        Task<Unit> Set(bool isModerator) => _context.SendAsync<SetModeratorCommand, Unit>(new(user.PublicId, isModerator));
+        async Task<IEnumerable<UserRole>> RolesAsync()
+            => new JwtTokenService(Options.Create(ContentTestContext.Jwt)).ReadAccessToken(await RefreshAsync(session.RefreshToken))!.User.Roles;
+
+        await Set(true);
+        await Set(true);
+        Assert.Contains(UserRole.Role_Moderator, await RolesAsync());
+        Assert.NotNull(await _context.Cache.GetAsync<long?>(AuthKeys.TokensValidFrom(user.Id.ToString())));
+        await Set(false);
+        Assert.DoesNotContain(UserRole.Role_Moderator, await RolesAsync());
     }
 
     /// <summary>A second device gets its own session, and logging out there leaves the first one signed in.</summary>
@@ -116,7 +187,11 @@ public sealed class AccountTests : IDisposable
         await Assert.ThrowsAsync<ValidationException>(() => Change("wrong"));
         Assert.NotEmpty(await RefreshAsync(other.RefreshToken));
 
+        Assert.Null(await _context.Cache.GetAsync<long?>(AuthKeys.TokensValidFrom(userId.ToString())));
+
         await Change("Old-pass1");
+        // Checked on every request, so other devices are out now and not when their access token expires.
+        Assert.NotNull(await _context.Cache.GetAsync<long?>(AuthKeys.TokensValidFrom(userId.ToString())));
         await Assert.ThrowsAsync<UnauthorizedException>(() => LoginAsync());
         await LoginAsync("New-pass1");
         Assert.NotEmpty(await RefreshAsync(here.RefreshToken));

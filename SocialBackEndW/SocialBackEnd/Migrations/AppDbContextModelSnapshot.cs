@@ -446,6 +446,34 @@ namespace SocialBackEnd.Migrations
                     b.ToTable("ContentReports", (string)null);
                 });
 
+            modelBuilder.Entity("SocialBackEnd.Domain.Entities.FollowRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("RequesterId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TargetId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequesterId");
+
+                    b.HasIndex("TargetId", "RequesterId")
+                        .IsUnique();
+
+                    b.ToTable("FollowRequests", (string)null);
+                });
+
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.IPLogin", b =>
                 {
                     b.Property<int>("Id")
@@ -774,7 +802,7 @@ namespace SocialBackEnd.Migrations
                         new
                         {
                             Id = 1,
-                            CreatedAtUtc = new DateTime(2026, 12, 30, 15, 53, 23, 967, DateTimeKind.Utc).AddTicks(7616),
+                            CreatedAtUtc = new DateTime(2026, 12, 31, 11, 42, 18, 68, DateTimeKind.Utc).AddTicks(9342),
                             Environment = "Seed",
                             Name = "SocialBackEnd",
                             UtcTime = new DateTime(2026, 4, 9, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1180,6 +1208,25 @@ namespace SocialBackEnd.Migrations
                     b.Navigation("Post");
 
                     b.Navigation("ReporterUser");
+                });
+
+            modelBuilder.Entity("SocialBackEnd.Domain.Entities.FollowRequest", b =>
+                {
+                    b.HasOne("SocialBackEnd.Domain.Entities.User", "Requester")
+                        .WithMany()
+                        .HasForeignKey("RequesterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SocialBackEnd.Domain.Entities.User", "Target")
+                        .WithMany()
+                        .HasForeignKey("TargetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Requester");
+
+                    b.Navigation("Target");
                 });
 
             modelBuilder.Entity("SocialBackEnd.Domain.Entities.IPLogin", b =>

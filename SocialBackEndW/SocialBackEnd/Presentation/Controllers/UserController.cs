@@ -38,6 +38,32 @@ public sealed class UserController : ControllerBase
         return Ok(ApiResponse<string>.Ok("Mật khẩu của bạn đã được đặt lại thành công.", "Success"));
     }
 
+    [HttpPost("verify-email")]
+    public async Task<IActionResult> VerifyEmail(
+        [FromBody] RequestVerifyEmail request, [FromServices] ICommandHandler<VerifyEmailCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new VerifyEmailCommand(request.Token), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true, "Email đã được xác minh. Bạn có thể đăng nhập."));
+    }
+
+    [HttpPost("resend-verification")]
+    public async Task<IActionResult> ResendVerification(
+        [FromBody] RequestResendVerification request, [FromServices] ICommandHandler<ResendVerificationCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new ResendVerificationCommand(request.Email), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true, "Nếu tài khoản cần xác minh, chúng tôi đã gửi một liên kết mới."));
+    }
+
+    /// <summary>The first administrator is set in the database.</summary>
+    [Authorize(Roles = nameof(UserRole.Role_Admin))]
+    [HttpPut("moderator/{publicId:guid}")]
+    public async Task<IActionResult> SetModerator(
+        [FromRoute] Guid publicId, [FromBody] RequestSetModerator request, [FromServices] ICommandHandler<SetModeratorCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(new SetModeratorCommand(publicId, request.IsModerator), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(request.IsModerator));
+    }
+
     [Authorize]
     [HttpPost("profile/{publicid:Guid}")]
     public async Task<IActionResult> GetUserProfile(

@@ -25,8 +25,7 @@ public sealed class RequestPasswordResetHandler(
         var user = await users.GetByEmailAsync(command.Email.Trim(), cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy tài khoản với email này.");
 
-        // A random text, not a JWT: a JWT signed with the login key would also work as a login token.
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var token = AuthKeys.CreateSecret();
         await cache.SetAsync(AuthKeys.PasswordReset(token), user.Id, Lifetime, cancellationToken);
         // Not through the outbox: the link is a secret and must not be stored in the database.
         await publisher.PublishAsync(

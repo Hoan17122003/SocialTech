@@ -10,7 +10,7 @@ namespace SocialBackEnd.Application.Features.Users.Commands;
 public sealed record ChangePasswordCommand(int UserId, string CurrentPassword, string NewPassword, string? RefreshToken);
 
 public sealed class ChangePasswordHandler(
-    IUserRepository users, IUserLoginRepository sessions, IPasswordHashService passwords, ILoginAttemptLimiter attempts) : ICommandHandler<ChangePasswordCommand, Unit>
+    IUserRepository users, IUserLoginRepository sessions, IPasswordHashService passwords, ILoginAttemptLimiter attempts, AccessRevoker access) : ICommandHandler<ChangePasswordCommand, Unit>
 {
     /// <summary>Changes the password and signs out all other devices.</summary>
     /// <exception cref="ValidationException">The current password is wrong.</exception>
@@ -27,9 +27,11 @@ public sealed class ChangePasswordHandler(
         }
 
         // Trimmed like at reset.
-        user.PasswordHash = passwords.HashPassword(command.NewPassword.Trim());
+        user.SetPassword(passwords.HashPassword(command.NewPassword.Trim()));
         await users.SaveChangesAsync(cancellationToken);
         await sessions.DeleteAllSessionsAsync(user.Id, command.RefreshToken is { } token ? AuthKeys.Hash(token) : null, cancellationToken);
+        // After the sessions, so that no other device can get a new token in between.
+        await access.RevokeAsync(user.Id, cancellationToken);
         return default;
     }
 }

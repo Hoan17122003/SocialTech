@@ -10,6 +10,9 @@ namespace SocialBackEnd.Infrastructure.Security;
 
 public sealed class JwtTokenService : ITokenService
 {
+    /// <summary>The standard claim counts whole seconds, too coarse to tell a token from before a password change from the next one.</summary>
+    public const string IssuedAtMilliseconds = "iat_ms";
+
     private readonly JwtOptions _options;
 
     public JwtTokenService(IOptions<JwtOptions> options)
@@ -41,6 +44,7 @@ public sealed class JwtTokenService : ITokenService
         {
             // Makes two tokens of the same user and second different, so each device has its own session.
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(IssuedAtMilliseconds, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString()),
             new(JwtRegisteredClaimNames.Sub, user.UserId),
             new(JwtRegisteredClaimNames.Email, user.Email),
             new(ClaimTypes.NameIdentifier, user.UserId),

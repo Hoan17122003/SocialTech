@@ -1,3 +1,4 @@
+using SocialBackEnd.Application.Features.Auth;
 using SocialBackEnd.Application.Features.Media;
 using System.Reflection;
 using SocialBackEnd.Application.Abstractions;
@@ -17,6 +18,7 @@ public static class UseCaseDependencyInjection
         .AddScoped<NotificationSender>()
         .AddScoped<ChatAccessPolicy>()
         .AddScoped<ChatGroupRules>()
+        .AddScoped<AccessRevoker>()
         .AddScoped<ChatInboxDetails>()
         .AddScoped<ChatMessageDelivery>()
         .AddScoped<ChatMessageMapper>()

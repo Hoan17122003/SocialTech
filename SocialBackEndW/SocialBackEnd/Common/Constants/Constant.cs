@@ -6,9 +6,12 @@ public static class Constant
 {
     public const string PrefixAuth = "Bearer";
     public const string PrefixRequestForgetPassword = "ForgetPassword:";
-    public const string URLVALIDATEPASSWORD = "http://localhost:3000/forgetpassword-validate";
-    public const string PrefixArticle = "http://localhost:3000/articles";
-    public const string PrefixAuthorLink = "http://localhost:3000/profile";
+    // Links in mails. Set FRONTEND_URL on a real server, or they lead to the reader's own machine.
+    private static readonly string FrontendUrl = (Environment.GetEnvironmentVariable("FRONTEND_URL") ?? "http://localhost:3000").TrimEnd('/');
+    public static readonly string URLVALIDATEPASSWORD = $"{FrontendUrl}/forgetpassword-validate";
+    public static readonly string UrlVerifyEmail = $"{FrontendUrl}/verify-email";
+    public static readonly string PrefixArticle = $"{FrontendUrl}/articles";
+    public static readonly string PrefixAuthorLink = $"{FrontendUrl}/profile";
     public const string ReleativePathRoot = "";
     public static class GeminiConfigModel25Flash
     {

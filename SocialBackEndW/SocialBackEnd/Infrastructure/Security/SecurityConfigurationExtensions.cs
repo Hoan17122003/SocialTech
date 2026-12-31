@@ -105,8 +105,15 @@ public static class SecurityConfigurationExtensions
                             jwt = context.HttpContext.Request.Query["access_token"].ToString();
                         }
                         // Awaited, not .Result: this runs on every request and would block a thread while Redis answers.
-                        if (await cacheInternal.GetAsync<string>(AuthKeys.RevokedAccessToken(userId, jwt)) is not null)
+                        // Both at once, because every request waits for them.
+                        var isLoggedOut = cacheInternal.GetAsync<string>(AuthKeys.RevokedAccessToken(userId, jwt));
+                        var validFrom = await cacheInternal.GetAsync<long?>(AuthKeys.TokensValidFrom(userId));
+                        if (await isLoggedOut is not null)
                             context.Fail("Token is blacklisted.");
+                        // Tokens without the claim come from an older version, so they are older than any password change.
+                        else if (validFrom is not null
+                            && !(long.TryParse(context.Principal?.FindFirstValue(JwtTokenService.IssuedAtMilliseconds), out var issuedAt) && issuedAt >= validFrom))
+                            context.Fail("Token was revoked.");
                     },
                     OnAuthenticationFailed = context => Task.CompletedTask,
                     OnChallenge = context => Task.CompletedTask

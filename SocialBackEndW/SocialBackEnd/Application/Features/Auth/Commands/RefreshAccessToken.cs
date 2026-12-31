@@ -8,7 +8,7 @@ namespace SocialBackEnd.Application.Features.Auth.Commands;
 public sealed record RefreshAccessTokenCommand(string AccessToken, string? RefreshToken);
 
 public sealed class RefreshAccessTokenHandler(
-    IUserLoginRepository sessions, ITokenService tokens) : ICommandHandler<RefreshAccessTokenCommand, string>
+    IUserLoginRepository sessions, IUserRepository users, ITokenService tokens) : ICommandHandler<RefreshAccessTokenCommand, string>
 {
     /// <summary>
     /// Exchanges an access token for a new one while the session of the refresh token is open. The old one may still be
@@ -28,6 +28,8 @@ public sealed class RefreshAccessTokenHandler(
         // Looked up by the token itself: comparing with "the latest login" would sign out every other device.
         if (!await sessions.SessionExistsAsync(int.Parse(refresh.User.UserId), AuthKeys.Hash(command.RefreshToken), cancellationToken))
             throw new UnauthorizedException("Refresh token không khớp với phiên đăng nhập hiện tại.");
-        return tokens.CreateAccessToken(refresh.User);
+        // From the database: the refresh token lives for a day and may still name a role that was taken away.
+        var user = await users.GetByIdAsync(int.Parse(refresh.User.UserId), cancellationToken) ?? throw new UnauthorizedException("Tài khoản không còn tồn tại.");
+        return tokens.CreateAccessToken(AuthKeys.ToIdentity(user));
     }
 }

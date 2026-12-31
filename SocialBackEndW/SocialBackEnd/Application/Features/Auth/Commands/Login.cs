@@ -22,6 +22,7 @@ public sealed class LoginHandler(
 {
     /// <summary>Checks the password and opens a session for this device; sessions of other devices stay open.</summary>
     /// <exception cref="UnauthorizedException">Unknown email or wrong password; the two are not told apart.</exception>
+    /// <exception cref="ForbiddenException">The email address is not verified.</exception>
     /// <exception cref="TooManyRequestsException">Too many wrong passwords for this email.</exception>
     public async Task<LoginResult> HandleAsync(LoginCommand command, CancellationToken cancellationToken = default)
     {
@@ -38,7 +39,9 @@ public sealed class LoginHandler(
         }
 
         await attempts.ResetAsync(email);
-        var identity = new UserIdentity(user.Id.ToString(), user.Email, user.Roles, ["users.read"]);
+        // Told only to someone who knows the password.
+        if (!user.IsEmailVerified) throw new ForbiddenException("Email chưa được xác minh. Hãy mở liên kết trong thư chúng tôi đã gửi.");
+        var identity = AuthKeys.ToIdentity(user);
         var refreshToken = tokens.CreateRefreshToken(identity);
         await sessions.AddAsync(new IPLogin
         {

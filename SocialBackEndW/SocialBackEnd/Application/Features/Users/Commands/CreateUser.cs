@@ -15,7 +15,7 @@ public sealed record CreateUserCommand(RequestCreateAccount Request);
 public sealed class CreateUserHandler(
     IUserRepository users, IPasswordHashService passwords, IEventOutbox outbox, IUnitOfWork unitOfWork) : ICommandHandler<CreateUserCommand, Unit>
 {
-    /// <summary>Creates an account and requests the welcome email.</summary>
+    /// <summary>Creates an account and requests the email with the verification link.</summary>
     /// <exception cref="ConflicException">The username or email is taken.</exception>
     public async Task<Unit> HandleAsync(CreateUserCommand command, CancellationToken cancellationToken = default)
     {
@@ -32,14 +32,14 @@ public sealed class CreateUserHandler(
         };
         if (await users.IsTakenAsync(user.Email, user.Username, cancellationToken))
             throw new ConflicException("Username hoặc email đã tồn tại trong hệ thống");
-        user.PasswordHash = passwords.HashPassword(request.Password);
+        user.SetPassword(passwords.HashPassword(request.Password));
 
         await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
             await users.AddAsync(user, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
             // Through the outbox: with Kafka down, the account is still created and the email follows later.
-            outbox.Add(user.Id, new WelcomeEmailRequestedIntegrationEvent(user.Email, user.Username, $"https://yourapp.com/verify?userId={user.Id}"));
+            outbox.Add(user.Id, new EmailVerificationRequestedIntegrationEvent(user.Id));
         }, cancellationToken);
         return default;
     }

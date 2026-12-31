@@ -60,7 +60,7 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
     /// <summary>New event types need no entry; slow handlers (AI, virus scan) belong in Background so they delay nobody else.</summary>
     public static string TopicOf(string eventType, KafkaTopicOptions topics) => eventType switch
     {
-        nameof(WelcomeEmailRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => topics.Notification,
+        nameof(EmailVerificationRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => topics.Notification,
         nameof(CommentCreatedIntegrationEvent) => topics.CommentCreate,
         nameof(ChatMessageSentIntegrationEvent) => topics.ChatMessageSent,
         nameof(ArticleSubmittedIntegrationEvent) or nameof(CommentSubmittedIntegrationEvent) or nameof(NotifyFollowersIntegrationEvent)
