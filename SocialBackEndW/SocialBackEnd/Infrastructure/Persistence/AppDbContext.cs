@@ -35,6 +35,9 @@ public sealed class AppDbContext : DbContext
     public DbSet<Reactions> Reactions => Set<Reactions>();
     public DbSet<ReactType> ReactTypes => Set<ReactType>();
 
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        => configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
