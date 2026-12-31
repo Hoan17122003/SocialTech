@@ -37,7 +37,7 @@ public sealed class KafkaRecoveryTests
         {
             BootstrapServers = KafkaFactAttribute.Server ?? "localhost:9092",
             ConsumerGroupId = id,
-            Topics = new KafkaTopicOptions { ChatMessageSent = $"{id}-chat", DeadLetter = $"{id}-dead" }
+            Topics = new KafkaTopicOptions { DomainEvents = $"{id}-d", CommentCreate = $"{id}-c", Background = $"{id}-b", Notification = $"{id}-n", MassEmail = $"{id}-m", ChatMessageSent = $"{id}-chat", DeadLetter = $"{id}-dead" }
         });
         _search.IndexAsync(default!, default, default).ReturnsForAnyArgs(call =>
         {
@@ -73,6 +73,9 @@ public sealed class KafkaRecoveryTests
         using var consumer = await StartAsync(publisher);
         await SendAsync(publisher, "parked");
         await SendAsync(publisher, "parked too");
+        var monitor = new KafkaEventMonitor(_options);
+        for (var i = 0; i < 60 && await monitor.CountDeadLettersAsync() < 2; i++) await Task.Delay(500);
+        Assert.Equal(2, await monitor.CountDeadLettersAsync());
         var replayed = 0;
         for (var i = 0; i < 60 && replayed < 2; i++)
         {
@@ -88,8 +91,13 @@ public sealed class KafkaRecoveryTests
         }
 
         Assert.Equal(["parked", "parked too"], _indexed.Order());
-        Assert.Equal(0, await CreateReplay().ReplayAsync());
+        Assert.Equal(0, await monitor.CountDeadLettersAsync());
+        for (var i = 0; i < 20 && await BacklogAsync() > 0; i++) await Task.Delay(250);
+        Assert.Equal(0, await BacklogAsync());
         await consumer.StopAsync(default);
+        Assert.Equal(0, await CreateReplay().ReplayAsync());
+
+        async Task<long> BacklogAsync() => (await monitor.GetLanesAsync()).Single(x => x.Lane == nameof(KafkaLane.ChatSearch)).Backlog;
     }
 
     private KafkaEventPublisher CreatePublisher() => new(_options, NullLogger<KafkaEventPublisher>.Instance);

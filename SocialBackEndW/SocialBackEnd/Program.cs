@@ -1,3 +1,4 @@
+using SocialBackEnd.Infrastructure.Monitoring;
 using SocialBackEnd.DependencyInjection;
 using SocialBackEnd.Infrastructure.Configuration;
 using SocialBackEnd.Infrastructure.Security;
@@ -85,6 +86,9 @@ public class Program
         // Build tạo ra ứng dụng hoàn chỉnh từ toàn bộ cấu hình ở trên.
         var app = builder.Build();
 
+        // First, so that everything after it sees the visitor's real address.
+        app.UseKnownProxies(app.Configuration);
+
         // tạo hub cho signalR
         app.MapHub<NotificationHub>("/notificationHub");
         app.MapHub<ChatHub>("/chatHub");
@@ -119,6 +123,7 @@ public class Program
         app.UseRateLimiter();
 
         // Map controller endpoints vào request pipeline.
+        app.MapDependencyHealthChecks();
         app.MapControllers().RequireRateLimiting(RateLimitExtensions.ApiPolicy);
 
         app.Run();

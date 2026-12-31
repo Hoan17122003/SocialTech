@@ -14,8 +14,8 @@ using SocialBackEnd.Application.Ports.Outbound.cache;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Infrastructure.cache;
 using SocialBackEnd.Infrastructure.Kafka;
+using SocialBackEnd.Infrastructure.Monitoring;
 using StackExchange.Redis;
-using Microsoft.AspNetCore.HttpOverrides;
 using SocialBackEnd.Infrastructure.Gemini;
 using SocialBackEnd.Infrastructure.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
@@ -64,6 +64,9 @@ public static class ServiceDependencyInjection
         services.AddSingleton<INotificationRealtime, SignalRNotificationRealtime>();
         services.AddSingleton<IApplicationEventPublisher, KafkaEventPublisher>();
         services.AddSingleton<IDeadLetterReplay, KafkaDeadLetterReplay>();
+        services.AddSingleton<IEventMonitor, KafkaEventMonitor>();
+        services.AddHostedService<DeadLetterWatcher>();
+        services.AddDependencyHealthChecks(configuration);
         // Registered by hand: AddHostedService keeps only one instance per class.
         foreach (var lane in Enum.GetValues<KafkaLane>())
             services.AddSingleton<IHostedService>(sp => ActivatorUtilities.CreateInstance<KafkaEventConsumer>(sp, lane));
@@ -148,14 +151,6 @@ public static class ServiceDependencyInjection
         });
 
         services.AddScoped<IMinioFileStoragePort, MinioFileStorageAdapter>();
-
-        services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            options.ForwardedHeaders =
-                     ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            options.KnownNetworks.Clear(); // Xóa danh sách KnownNetworks mặc định để chấp nhận forwarded headers từ mọi IP.
-            options.KnownProxies.Clear(); // Xóa danh sách KnownProxies mặc định để chấp nhận forwarded headers từ mọi IP.
-        });
 
         services.AddSignalR(options =>
         {

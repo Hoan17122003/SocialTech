@@ -149,6 +149,8 @@ public sealed class ContentTestContext : IDisposable
         return action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
+    public IServiceScopeFactory Scopes => _services.GetRequiredService<IServiceScopeFactory>();
+
     public Task<int> RelayAsync() => _relay.RelayAsync(default);
 
     /// <summary>Sends stored events and handles everything until nothing is left, including follow-up events.</summary>

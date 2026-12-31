@@ -19,6 +19,8 @@ public interface IUserRepository : IRepository<User>
     Task<bool> IsTakenAsync(string email, string username, CancellationToken cancellationToken = default);
     Task<User?> GetUserByPublicIdAsync(Guid publicId, CancellationToken cancellationToken = default);
     Task<List<User>> GetByPublicIdsAsync(IReadOnlyCollection<Guid> publicIds, CancellationToken cancellationToken = default);
+    Task<List<int>> GetIdsByRoleAsync(UserRole role, CancellationToken cancellationToken = default);
+
     Task<List<User>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken cancellationToken = default);
 
 }

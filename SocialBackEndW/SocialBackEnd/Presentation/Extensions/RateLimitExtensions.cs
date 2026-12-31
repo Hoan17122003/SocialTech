@@ -13,7 +13,7 @@ public static class RateLimitExtensions
     /// Limits REST calls per user, or per address before login. One counter for everybody would let a single script lock out all users.
     /// </summary>
     // shortcut: counted per server and not in Redis, so N servers allow N times as much; move it when the exact number matters.
-    // Behind a reverse proxy, call UseForwardedHeaders with the proxy in KnownProxies, or all visitors without login share one address.
+    // Behind a reverse proxy, set ReverseProxy:Known, or all visitors without login share one address.
     public static IServiceCollection AddApiRateLimit(this IServiceCollection services) => services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

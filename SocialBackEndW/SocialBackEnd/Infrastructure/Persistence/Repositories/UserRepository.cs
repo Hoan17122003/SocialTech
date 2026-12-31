@@ -116,6 +116,14 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
             .Where(x => publicIds.Contains(x.PublicId))
             .ToListAsync(cancellationToken);
 
+    /// <inheritdoc />
+    // Roles are stored as JSON numbers, for example [0,1]. All of them have one digit, so a text search is exact.
+    public Task<List<int>> GetIdsByRoleAsync(UserRole role, CancellationToken cancellationToken = default)
+        => DbContext.Users
+            .Where(x => EF.Functions.Like((string)(object)x.Roles, $"%{(int)role}%"))
+            .Select(x => x.Id)
+            .ToListAsync(cancellationToken);
+
     public Task<List<User>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken cancellationToken = default)
     {
         var idList = ids.Distinct().ToList();

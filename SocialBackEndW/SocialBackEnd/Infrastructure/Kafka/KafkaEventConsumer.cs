@@ -210,6 +210,7 @@ public sealed class KafkaEventConsumer : BackgroundService
                 }
 
                 consumer.Commit(result);
+                KafkaLaneMetrics.Record(_lane, DateTime.UtcNow - result.Message.Timestamp.UtcDateTime);
             }
             catch (OperationCanceledException)
             {
@@ -254,7 +255,7 @@ public sealed class KafkaEventConsumer : BackgroundService
 
     // Account mail shares the group of the fast lane, which read this topic before: a new group would start at the
     // oldest record and send every stored welcome and password mail again.
-    private static string GroupOf(KafkaLane lane, string baseGroup) => lane switch
+    public static string GroupOf(KafkaLane lane, string baseGroup) => lane switch
     {
         KafkaLane.Background => $"{baseGroup}-background",
         KafkaLane.MassEmail => $"{baseGroup}-mass-email",

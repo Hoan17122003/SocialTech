@@ -11,6 +11,9 @@ public sealed class KafkaDeadLetterReplay(IOptions<KafkaOptions> options, ILogge
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private readonly KafkaOptions _options = options.Value;
 
+    /// <summary>What this group has not read yet is still parked.</summary>
+    public static string GroupOf(KafkaOptions options) => $"{options.ConsumerGroupId}-dead-letter-replay";
+
     /// <inheritdoc />
     // The Kafka client blocks its thread while it reads.
     public Task<int> ReplayAsync(CancellationToken cancellationToken = default) => Task.Run(() => RunAsync(cancellationToken), cancellationToken);
@@ -20,7 +23,7 @@ public sealed class KafkaDeadLetterReplay(IOptions<KafkaOptions> options, ILogge
         using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
         {
             BootstrapServers = _options.BootstrapServers,
-            GroupId = $"{_options.ConsumerGroupId}-dead-letter-replay",
+            GroupId = GroupOf(_options),
             AutoOffsetReset = AutoOffsetReset.Earliest,
             EnableAutoCommit = false
         }).Build();
