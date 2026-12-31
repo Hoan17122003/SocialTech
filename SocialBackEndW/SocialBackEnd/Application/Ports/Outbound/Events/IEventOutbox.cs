@@ -8,5 +8,6 @@ public interface IEventOutbox
 {
     /// <summary>Adds the event to the current unit of work; nothing is stored until that is saved.</summary>
     /// <param name="aggregateId">Events with the same id keep their order.</param>
-    void Add<TEvent>(int aggregateId, TEvent integrationEvent) where TEvent : class;
+    /// <param name="delay">Sent at the earliest after this time, give or take a minute; also after a restart.</param>
+    void Add<TEvent>(int aggregateId, TEvent integrationEvent, TimeSpan delay = default) where TEvent : class;
 }

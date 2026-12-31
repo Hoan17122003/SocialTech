@@ -19,6 +19,10 @@ public sealed class ManageCommunityHandler(
     ICommandHandler<UpdateCommunityCommand, Unit>,
     ICommandHandler<DeleteCommunityCommand, Unit>
 {
+    // Far longer than any request runs. A message or reaction whose sender was checked just before the deletion is stored by then,
+    // also when the server crashed right after storing it.
+    private static readonly TimeSpan SecondCleanup = TimeSpan.FromMinutes(10);
+
     /// <summary>Changes name, description, rules, or a public community into a private one.</summary>
     /// <exception cref="ConflicException">The name is taken.</exception>
     /// <exception cref="ValidationException">A private community would become public.</exception>
@@ -42,10 +46,11 @@ public sealed class ManageCommunityHandler(
         await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
             foreach (var chat in await communities.DeleteAsync(community.Id, cancellationToken))
+            foreach (var delay in new[] { TimeSpan.Zero, SecondCleanup })
             {
                 // Two events, because they run in two lanes: a search server that is down must not hold back the other clean-up.
-                outbox.Add(community.Id, new ChatDeletedIntegrationEvent(chat));
-                outbox.Add(community.Id, new ChatSearchCleanupIntegrationEvent(chat));
+                outbox.Add(community.Id, new ChatDeletedIntegrationEvent(chat), delay);
+                outbox.Add(community.Id, new ChatSearchCleanupIntegrationEvent(chat), delay);
             }
         }, cancellationToken);
         await feedCache.InvalidateAsync();

@@ -2,9 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
-using SocialBackEnd.Application.Ports.Outbound.UoW;
 using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
@@ -112,8 +110,7 @@ public sealed class KafkaRecoveryTests
     private async Task<KafkaEventConsumer> StartAsync(KafkaEventPublisher publisher)
     {
         var services = new ServiceCollection().AddLogging().AddSingleton(_search)
-            .AddSingleton(Substitute.For<IChatConversationRepository>())
-            .AddSingleton(Substitute.For<IEventOutbox>()).AddSingleton(Substitute.For<IUnitOfWork>()).AddUseCases(typeof(Program).Assembly).BuildServiceProvider();
+            .AddSingleton(Substitute.For<IChatConversationRepository>()).AddUseCases(typeof(Program).Assembly).BuildServiceProvider();
         var consumer = new KafkaEventConsumer(services.GetRequiredService<IServiceScopeFactory>(), _options, publisher,
             NullLogger<KafkaEventConsumer>.Instance, KafkaLane.ChatSearch)
         { RetryDelay = TimeSpan.Zero, UnavailableDelay = TimeSpan.FromMilliseconds(100) };

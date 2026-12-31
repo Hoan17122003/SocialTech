@@ -11,7 +11,6 @@ using NSubstitute;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Application.Ports.Outbound.Search;
-using SocialBackEnd.Application.Ports.Outbound.UoW;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
 using SocialBackEnd.DependencyInjection;
@@ -56,7 +55,6 @@ public sealed class ChatInfrastructureTests
         await using var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton(conversations)
-            .AddSingleton(Substitute.For<IEventOutbox>()).AddSingleton(Substitute.For<IUnitOfWork>())
             .AddSingleton(Substitute.For<IChatSearchIndex>())
             .AddUseCases(typeof(Program).Assembly)
             .BuildServiceProvider();
@@ -89,7 +87,7 @@ public sealed class ChatInfrastructureTests
             return Task.CompletedTask;
         });
         await using var services = new ServiceCollection()
-            .AddLogging().AddSingleton(conversations).AddSingleton(Substitute.For<IEventOutbox>()).AddSingleton(Substitute.For<IUnitOfWork>()).AddSingleton(search).AddUseCases(typeof(Program).Assembly).BuildServiceProvider();
+            .AddLogging().AddSingleton(conversations).AddSingleton(search).AddUseCases(typeof(Program).Assembly).BuildServiceProvider();
         var queue = new ChatMessageSideEffectQueue();
         using var worker = new ChatMessageSideEffectWorker(queue, services.GetRequiredService<IServiceScopeFactory>(), publisher,
             Substitute.For<ICassandraSessionProvider>(), NullLogger<ChatMessageSideEffectWorker>.Instance) { IndexRetryDelay = TimeSpan.FromMilliseconds(20) };
@@ -221,7 +219,6 @@ public sealed class ChatInfrastructureTests
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton(conversations)
-            .AddSingleton(Substitute.For<IEventOutbox>()).AddSingleton(Substitute.For<IUnitOfWork>())
             .AddSingleton(search ?? Substitute.For<IChatSearchIndex>())
             .AddUseCases(typeof(Program).Assembly)
             .BuildServiceProvider();

@@ -327,33 +327,39 @@ public sealed class CommunityTests : IDisposable
         await CreateAsync("Dev");
     }
 
-    /// <summary>A message whose sender was checked just before the deletion is stored after the clean-up. Nobody could ever delete it.</summary>
+    /// <summary>
+    /// What someone wrote whose access was checked just before the deletion is stored after the clean-up. A second one removes it,
+    /// without needing any event about it: the server may have crashed right after storing it.
+    /// </summary>
     [Fact]
-    public async Task Message_sent_during_deletion_is_cleaned_up()
+    public async Task Late_messages_and_reactions_are_cleaned_up()
     {
         var id = await CreateAsync("Dev");
         _context.Query(db => { db.ChatConversations.Add(ChatConversation.CreateCommunity(id, 1, "Dev")); return db.SaveChanges(); });
         var chat = _context.Query(db => db.ChatConversations.Single().ConversationKey);
-        var early = ChatMessage.Create(chat, 1, "bình thường");
-        await _context.ChatMessages.AppendAsync(early);
-        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(early));
-        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(early));
-        await _context.DeliverAsync();
-        Assert.Single(_context.ChatMessages.Rows);
-        await _context.Publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
-
         await DeleteAsync(1, id);
         await _context.DeliverAsync();
-        _context.Publisher.ClearReceivedCalls();
+
         var late = ChatMessage.Create(chat, 1, "đến muộn", attachmentKeys: ["unchecked:chat/1/b.png"]);
         await _context.ChatMessages.AppendAsync(late);
-        await _context.ConsumeAsync(ChatMessageSentIntegrationEvent.From(late));
+        await _context.ChatMessages.SetReactionAsync(chat, late.MessageId, 2, "👍");
+        await _context.DeliverAsync();
+        Assert.Single(_context.ChatMessages.Rows);
+
+        // Ten minutes later.
+        _context.Query(db =>
+        {
+            foreach (var waiting in db.OutBoxMessages.Where(x => x.ProcessedOnUtc == null)) waiting.CreatedAtUtc = waiting.CreatedAtUtc.AddMinutes(-10);
+            return db.SaveChanges();
+        });
         await _context.DeliverAsync();
 
         Assert.Empty(_context.ChatMessages.Rows);
-        await _context.Publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
+        Assert.Empty(await _context.ChatMessages.GetReactionsAsync(chat, [late.MessageId]));
         await _context.Media.Received().DeleteFilesAsync(Arg.Is<IEnumerable<string>>(x => x.SequenceEqual(new[] { "chat/1/b.png" })));
-        await _context.Publisher.Received(1).PublishStoredAsync(nameof(ChatSearchCleanupIntegrationEvent), Arg.Any<string>(), Arg.Is<string>(x => x.Contains(chat.ToString())), Arg.Any<CancellationToken>());
+        await _context.Publisher.Received(2).PublishStoredAsync(nameof(ChatSearchCleanupIntegrationEvent), Arg.Any<string>(), Arg.Is<string>(x => x.Contains(chat.ToString())), Arg.Any<CancellationToken>());
+        await _context.Publisher.DidNotReceiveWithAnyArgs().PublishDeadLetterAsync(default!, default, default!, default!);
+        Assert.Empty(_context.Query(db => db.OutBoxMessages.Where(x => x.ProcessedOnUtc == null).ToList()));
     }
 
     /// <summary>Removed from the community, the article still belongs to its author. Members-only text does not become public by that.</summary>
