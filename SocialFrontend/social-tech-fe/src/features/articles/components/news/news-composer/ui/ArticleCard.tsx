@@ -3,16 +3,10 @@ import Link from 'next/link';
 import { formatDateTime } from '@/common/utils/format-date';
 import { Card } from '@/shared/ui/card';
 import { AvatarImage } from '@/shared/ui/avatar-image';
-import { PENDING_REVIEW } from '@/features/articles/contracts';
+import { LOCKED, PENDING_REVIEW, type Reaction } from '@/features/articles/contracts';
 import type { ArticleCardProps } from '../types';
 import { REACTIONS } from '../constants';
-import {
-    getAuthorInitials,
-    getFileAttachments,
-    getArticleCategory,
-    getPlainText,
-    getStableMetric,
-} from '../utils/article.utils';
+import { getAuthorInitials, getFileAttachments, getArticleCategory, getPlainText } from '../utils/article.utils';
 import { ArticleMedia } from './ArticleMedia';
 import { ArticleCommentsThread } from '@/features/articles/components/comment-article/article-comments-thread';
 
@@ -21,7 +15,6 @@ export function ArticleCard({
     index,
     openMenuArticleId,
     savedArticleIds,
-    reactionByArticleId,
     commentArticleId,
     openReactionArticleId,
     deletingArticleId,
@@ -31,7 +24,6 @@ export function ArticleCard({
     onDelete,
     onOpenReactionPicker,
     onScheduleCloseReactionPicker,
-    onClearReaction,
     onSelectReaction,
     onToggleComments,
 }: ArticleCardProps) {
@@ -39,13 +31,13 @@ export function ArticleCard({
     const preview = getPlainText(article.content);
     const hasDetail = Boolean(article.id && preview);
     const fileAttachments = getFileAttachments(article);
-    const selectedReaction = reactionByArticleId[article.id];
+    // A reaction the picker does not offer can come from another client.
+    const selectedReaction = article.myReaction && (REACTIONS[article.myReaction] ?? '👍');
     const isReactionPickerOpen = openReactionArticleId === article.id;
     const isSaved = savedArticleIds.includes(article.id);
     const [realtimeCommentsCount, setRealtimeCommentsCount] = useState<number | null>(null);
-    const baseCommentsCount = getStableMetric(article.id, 2, 18);
-    const commentsCount = realtimeCommentsCount !== null ? realtimeCommentsCount : baseCommentsCount;
-    const reactionsCount = getStableMetric(article.id, 8, 74) + (selectedReaction ? 1 : 0);
+    // The thread only loads the newest comments, so its number can be the smaller one.
+    const commentsCount = Math.max(article.countComment, realtimeCommentsCount ?? 0);
 
     // Callback ổn định định danh cho ArticleCommentsThread nhằm tránh re-fetch comments khi hover reaction
     const handleCommentCountChange = useCallback((count: number) => {
@@ -76,7 +68,9 @@ export function ArticleCard({
                             {formatDateTime(article.createDate)} · {cat}
                         </p>
                         {article.status === PENDING_REVIEW && (
-                            <p className="mt-0.5 text-[11px] font-bold text-amber-500">Đang kiểm duyệt · chỉ bạn thấy bài này</p>
+                            <p className="mt-0.5 text-[11px] font-bold text-amber-500">
+                                Đang kiểm duyệt · chỉ bạn thấy bài này
+                            </p>
                         )}
                     </div>
                 </Link>
@@ -162,7 +156,7 @@ export function ArticleCard({
             )}
             <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
                 <span>
-                    {selectedReaction || '👍'} {reactionsCount} cảm xúc
+                    {selectedReaction || '👍'} {article.countReact} cảm xúc
                 </span>
                 <span>{commentsCount} bình luận</span>
             </div>
@@ -183,11 +177,7 @@ export function ArticleCard({
                         onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            if (selectedReaction) {
-                                onClearReaction(article.id);
-                            } else {
-                                onSelectReaction(article.id, '👍');
-                            }
+                            onSelectReaction(article, selectedReaction ? null : 'Like');
                         }}
                         aria-pressed={Boolean(selectedReaction)}
                         className={`flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 transition ${selectedReaction ? 'bg-[var(--accent)]/10 text-[var(--accent)] hover:bg-[var(--accent)]/15' : 'text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--foreground)]'}`}
@@ -201,18 +191,19 @@ export function ArticleCard({
                                 className="pointer-events-auto absolute bottom-8 left-0 z-10 h-5 w-full"
                             />
                             <div className="absolute bottom-12 left-0 z-20 flex translate-y-0 gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-strong)] p-1.5 opacity-100 shadow-xl transition-all duration-300 ease-out">
-                                {REACTIONS.map((reaction) => (
+                                {(Object.keys(REACTIONS) as Reaction[]).map((reaction) => (
                                     <button
                                         key={reaction}
                                         type="button"
+                                        aria-label={reaction}
                                         onClick={(event) => {
                                             event.preventDefault();
                                             event.stopPropagation();
-                                            onSelectReaction(article.id, reaction);
+                                            onSelectReaction(article, reaction);
                                         }}
                                         className="flex h-9 w-9 items-center justify-center rounded-full text-lg transition hover:scale-110 hover:bg-[var(--bg-hover)]"
                                     >
-                                        {reaction}
+                                        {REACTIONS[reaction]}
                                     </button>
                                 ))}
                             </div>
@@ -246,6 +237,7 @@ export function ArticleCard({
             {commentArticleId === article.id && (
                 <ArticleCommentsThread
                     articleId={article.id}
+                    isLocked={article.status === LOCKED}
                     onCommentCountChange={handleCommentCountChange}
                 />
             )}

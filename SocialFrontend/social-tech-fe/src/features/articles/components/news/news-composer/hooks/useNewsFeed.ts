@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { articlesApi } from '@/features/articles/articles-api';
 import type { BasicArticle } from '@/features/articles/contracts';
-import { FALLBACK_ARTICLES } from '../constants';
 
 const PAGE_SIZE = 20;
 
 export function useNewsFeed() {
     const [articles, setArticles] = useState<BasicArticle[]>([]);
     const [loading, setLoading] = useState(true);
-    const [isDemoMode, setIsDemoMode] = useState(false);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     const [nextBefore, setNextBefore] = useState<number | null>(null);
     const [loadingMore, setLoadingMore] = useState(false);
     const [loadMoreFailed, setLoadMoreFailed] = useState(false);
@@ -19,22 +19,17 @@ export function useNewsFeed() {
         async function fetchNews() {
             try {
                 setLoading(true);
+                setLoadFailed(false);
                 const response = await articlesApi.news({ limit: PAGE_SIZE });
                 if (!isMounted) return;
 
-                if (response?.success && response.data?.length) {
-                    setArticles(response.data);
-                    setNextBefore(getNextBefore(response.data));
-                    setIsDemoMode(false);
-                } else {
-                    setArticles(FALLBACK_ARTICLES);
-                    setIsDemoMode(true);
-                }
+                const page = response.data ?? [];
+                setArticles(page);
+                setNextBefore(getNextBefore(page));
             } catch (err) {
                 if (!isMounted) return;
-                console.error('API Error, switching to mock database:', err);
-                setArticles(FALLBACK_ARTICLES);
-                setIsDemoMode(true);
+                console.error('Failed to load the feed:', err);
+                setLoadFailed(true);
             } finally {
                 if (isMounted) setLoading(false);
             }
@@ -44,7 +39,7 @@ export function useNewsFeed() {
         return () => {
             isMounted = false;
         };
-    }, []);
+    }, [attempt]);
 
     /** Appends the articles after the last loaded one. */
     async function loadMore() {
@@ -64,7 +59,7 @@ export function useNewsFeed() {
         }
     }
 
-    return { articles, setArticles, loading, isDemoMode, hasMore: nextBefore !== null, loadingMore, loadMoreFailed, loadMore };
+    return { articles, setArticles, loading, loadFailed, reload: () => setAttempt((x) => x + 1), hasMore: nextBefore !== null, loadingMore, loadMoreFailed, loadMore };
 }
 
 /** A page that is not full is the last one. Kept apart from the list, so deleting an article does not move the position. */

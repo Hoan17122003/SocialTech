@@ -3,6 +3,9 @@ import type { ApiResponse } from '@/common/types/api';
 
 export type ArticleStatus = 'Draft' | 'Published' | 'Archived';
 
+/** Set by a moderator: the article can be read but not commented. */
+export const LOCKED = 'Locked';
+
 /** Set by the server while the content check runs; only the author sees such an article. */
 export const PENDING_REVIEW = 'PendingReview';
 
@@ -34,8 +37,14 @@ export type ArticleDetail = {
     status?: string;
 };
 
+/** Names of the reactions in the API that the UI offers. */
+export type Reaction = 'Like' | 'Love' | 'Haha' | 'Wow';
+
 export type BasicArticle = ArticleDetail & {
-    id: number
+    id: number;
+    countComment: number;
+    countReact: number;
+    myReaction: Reaction | null;
 };
 
 export type RequestGetNewsPaper = {
@@ -57,6 +66,7 @@ export type CommentOfArticleModelView = {
     attachments: string[];
     isPermissionEdit: boolean;
     createDate: string;
+    replyToName?: string | null;
 };
 
 export type CommentView = {
@@ -76,7 +86,7 @@ export type RealtimeCommentPayload = {
     body: string;
     attachments?: string[];
     createdAtUtc: string;
-    isPermissionEdit?: boolean;
+    replyToName?: string | null;
 };
 
 export type RequestWriteComment = {
@@ -96,9 +106,3 @@ export type ResponseGetNewsPaper = ApiResponse<BasicArticle[]>;
 export type ArticleDetailResponse = ApiResponse<ArticleDetail>;
 
 export type CommentsOfArticleResponse = ApiResponse<CommentOfArticleModelView[]>;
-
-export type ReactArticleRequest = {
-    ID: number;
-    React: string;
-};
-

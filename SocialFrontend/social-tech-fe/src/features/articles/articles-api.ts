@@ -9,6 +9,7 @@ import {
     type RequestWriteComment,
     type CommentsOfArticleResponse,
     type CommentView,
+    type Reaction,
 } from './contracts';
 import { toQueryString } from '@/common/utils/query-string';
 import { PaganationRequest } from '@/common/contract/CommonContract';
@@ -58,11 +59,9 @@ export const articlesApi = {
 
         return httpClient.post<ApiResponse<CommentView>>(`/api/Article/comment/${articleId}`, objectToFormData(data));
     },
-    react(articleId: number, reaction: string) {
-        return httpClient.post('/api/Article/react', {
-            ID: articleId,
-            React: reaction,
-        });
+    /** Null removes the reaction. */
+    react(articleId: number, reaction: Reaction | null) {
+        return httpClient.put(`/api/Article/reaction/${articleId}`, { reaction }, { showGlobalLoading: false });
     },
 };
 

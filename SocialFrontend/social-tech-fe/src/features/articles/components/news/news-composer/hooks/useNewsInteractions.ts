@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { articlesApi } from '@/features/articles/articles-api';
-import type { BasicArticle } from '@/features/articles/contracts';
+import type { BasicArticle, Reaction } from '@/features/articles/contracts';
 import { getArticleCategory } from '../utils/article.utils';
 
 type Options = {
-    isDemoMode: boolean;
     setArticles: React.Dispatch<React.SetStateAction<BasicArticle[]>>;
 };
 
-export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
+export function useNewsInteractions({ setArticles }: Options) {
     const [openMenuArticleId, setOpenMenuArticleId] = useState<number | null>(null);
     const [savedArticleIds, setSavedArticleIds] = useState<number[]>([]);
     const [hiddenArticleIds, setHiddenArticleIds] = useState<number[]>([]);
-    const [reactionByArticleId, setReactionByArticleId] = useState<Record<number, string>>({});
     const [commentArticleId, setCommentArticleId] = useState<number | null>(null);
-    const [commentDraftByArticleId, setCommentDraftByArticleId] = useState<Record<number, string>>({});
-    const [commentingArticleId, setCommentingArticleId] = useState<number | null>(null);
     const [deletingArticleId, setDeletingArticleId] = useState<number | null>(null);
     const [openReactionArticleId, setOpenReactionArticleId] = useState<number | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
@@ -62,33 +58,21 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         reactionCloseTimerRef.current = window.setTimeout(() => setOpenReactionArticleId(null), 260);
     };
 
-    const selectReaction = async (articleId: number, reaction: string) => {
+    /** Shows the choice at once and takes it back if the server refuses it. Null removes the reaction. */
+    const selectReaction = async (article: BasicArticle, reaction: Reaction | null) => {
         if (reactionCloseTimerRef.current) window.clearTimeout(reactionCloseTimerRef.current);
-        setReactionByArticleId((current) => ({ ...current, [articleId]: reaction }));
         setOpenReactionArticleId(null);
-        if (!isDemoMode) {
-            try {
-                await articlesApi.react(articleId, reaction);
-            } catch (err) {
-                console.error('Failed to send reaction to API:', err);
-            }
-        }
-    };
-
-    const clearArticleReaction = async (articleId: number) => {
-        if (reactionCloseTimerRef.current) window.clearTimeout(reactionCloseTimerRef.current);
-        setReactionByArticleId((current) => {
-            const next = { ...current };
-            delete next[articleId];
-            return next;
-        });
-        setOpenReactionArticleId(null);
-        if (!isDemoMode) {
-            try {
-                await articlesApi.react(articleId, '');
-            } catch (err) {
-                console.error('Failed to clear reaction via API:', err);
-            }
+        const show = (myReaction: Reaction | null, countReact: number) =>
+            setArticles((current) =>
+                current.map((item) => (item.id === article.id ? { ...item, myReaction, countReact } : item)),
+            );
+        show(reaction, article.countReact - (article.myReaction ? 1 : 0) + (reaction ? 1 : 0));
+        try {
+            await articlesApi.react(article.id, reaction);
+        } catch (err) {
+            console.error('Failed to save the reaction:', err);
+            show(article.myReaction, article.countReact);
+            showNotice('Không thể lưu cảm xúc. Vui lòng thử lại.');
         }
     };
 
@@ -115,7 +99,7 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         if (!article.isPermissionEdit || !window.confirm('Bạn có chắc muốn xóa bài viết này?')) return;
         setDeletingArticleId(article.id);
         try {
-            if (!isDemoMode) await articlesApi.remove(article.id);
+            await articlesApi.remove(article.id);
             setArticles((current) => current.filter((item) => item.id !== article.id));
             showNotice('Đã xóa bài viết.');
         } catch (err) {
@@ -126,29 +110,21 @@ export function useNewsInteractions({ isDemoMode, setArticles }: Options) {
         }
     };
 
-    const submitComment = async (event: React.FormEvent<HTMLFormElement>, article: BasicArticle) => {
-        event.preventDefault();
-        const draft = (commentDraftByArticleId[article.id] || '').trim();
-        if (!draft || commentingArticleId) return;
-        setCommentingArticleId(article.id);
-        try {
-            if (!isDemoMode) {
-                await articlesApi.comment(article.id, {
-                    body: draft,
-                    status: 1,
-                    depth: 0,
-                    attachments: [],
-                });
-            }
-            setCommentDraftByArticleId((current) => ({ ...current, [article.id]: '' }));
-            showNotice('Đã gửi bình luận, mọi người sẽ thấy sau khi kiểm duyệt.');
-        } catch (err) {
-            console.error('Failed to comment article:', err);
-            showNotice('Không thể gửi bình luận. Vui lòng thử lại.');
-        } finally {
-            setCommentingArticleId(null);
-        }
+    return {
+        openMenuArticleId,
+        savedArticleIds,
+        hiddenArticleIds,
+        commentArticleId,
+        deletingArticleId,
+        openReactionArticleId,
+        notice,
+        setOpenMenuArticleId,
+        setCommentArticleId,
+        openReactionPicker,
+        scheduleCloseReactionPicker,
+        selectReaction,
+        toggleSaveArticle,
+        hideSimilarArticle,
+        deleteArticle,
     };
-
-    return { openMenuArticleId, savedArticleIds, hiddenArticleIds, reactionByArticleId, commentArticleId, commentDraftByArticleId, commentingArticleId, deletingArticleId, openReactionArticleId, notice, setOpenMenuArticleId, setReactionByArticleId, setOpenReactionArticleId, setCommentArticleId, setCommentDraftByArticleId, openReactionPicker, scheduleCloseReactionPicker, selectReaction, clearArticleReaction, toggleSaveArticle, hideSimilarArticle, deleteArticle, submitComment };
 }
