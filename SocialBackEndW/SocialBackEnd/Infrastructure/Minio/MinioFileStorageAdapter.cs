@@ -133,6 +133,11 @@ public sealed class MinioFileStorageAdapter : IMinioFileStoragePort
         return true;
     }
 
+    // Signed with the start of the half hour instead of the current second: until the next one everybody gets the same link
+    // from every server, and browsers can reuse the image they already have.
+    private const int LinkChangeSeconds = 1800;
+
+    /// <summary>Returns a link that works for at least the given time and at most half an hour longer.</summary>
     public async Task<string> GetPresignedUrlAsync(string objectKey, int expiryInSeconds = 3600)
     {
         if (string.IsNullOrWhiteSpace(objectKey))
@@ -151,10 +156,14 @@ public sealed class MinioFileStorageAdapter : IMinioFileStoragePort
             throw new ArgumentOutOfRangeException(nameof(expiryInSeconds), "Expiry must be positive.");
         }
 
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var presignedArgs = new PresignedGetObjectArgs()
             .WithBucket(bucketName)
             .WithObject(objectKey)
-            .WithExpiry(expiryInSeconds);
+            .WithExpiry(expiryInSeconds + LinkChangeSeconds)
+            .WithRequestDate(DateTimeOffset.FromUnixTimeSeconds(now - now % LinkChangeSeconds).UtcDateTime)
+            // A stored file never changes under its key. "private" keeps shared proxies from storing it.
+            .WithHeaders(new Dictionary<string, string> { ["response-cache-control"] = $"private, max-age={LinkChangeSeconds}, immutable" });
 
         return await _minioClient.PresignedGetObjectAsync(presignedArgs).ConfigureAwait(false);
     }
