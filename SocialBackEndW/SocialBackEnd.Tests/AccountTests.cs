@@ -103,6 +103,51 @@ public sealed class AccountTests : IDisposable
         await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<ResetPasswordCommand, Unit>(new(token, "Other-pass1")));
     }
 
+    /// <summary>Whoever finds an open browser cannot take over the account, and a changed password ends the other sessions.</summary>
+    [Fact]
+    public async Task Password_change_needs_the_old_one()
+    {
+        await CreateAsync();
+        var here = await LoginAsync();
+        var other = await LoginAsync();
+        var userId = _context.Query(db => db.Users.Single(x => x.Email == Email).Id);
+        Task<Unit> Change(string current) => _context.SendAsync<ChangePasswordCommand, Unit>(new(userId, current, "New-pass1", here.RefreshToken));
+
+        await Assert.ThrowsAsync<ValidationException>(() => Change("wrong"));
+        Assert.NotEmpty(await RefreshAsync(other.RefreshToken));
+
+        await Change("Old-pass1");
+        await Assert.ThrowsAsync<UnauthorizedException>(() => LoginAsync());
+        await LoginAsync("New-pass1");
+        Assert.NotEmpty(await RefreshAsync(here.RefreshToken));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => RefreshAsync(other.RefreshToken));
+    }
+
+    /// <summary>Two tabs refresh at the same time: the second one sends a token that is still valid and must not be signed out.</summary>
+    [Fact]
+    public async Task Refreshing_a_valid_token_is_harmless()
+    {
+        await CreateAsync();
+        var session = await LoginAsync();
+        Assert.NotEmpty(await _context.SendAsync<RefreshAccessTokenCommand, string>(new(session.Response.AccessToken, session.RefreshToken)));
+    }
+
+    /// <summary>A profile page can offer the right button.</summary>
+    [Fact]
+    public async Task Profile_shows_who_follows_whom()
+    {
+        async Task<(bool, bool)> State(int viewerId, int userId)
+        {
+            var profile = await _context.AskAsync<GetProfileQuery, ProfileModelView>(new(viewerId, ChatTestContext.PublicId(userId)));
+            return (profile.IsFollowing, profile.IsFollower);
+        }
+
+        Assert.Equal((true, false), await State(2, 1));
+        Assert.Equal((false, true), await State(1, 2));
+        await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true));
+        Assert.Equal((true, true), await State(1, 2));
+    }
+
     /// <summary>Blank fields keep their value, and the old picture is deleted only when a new one was scanned and is in use.</summary>
     [Fact]
     public async Task Profile_update_changes_given_fields_only()
@@ -158,10 +203,10 @@ public sealed class AccountTests : IDisposable
     [Fact]
     public async Task Follow_is_repeatable()
     {
-        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, 2, true)));
-        Assert.False(await _context.SendAsync<SetFollowCommand, bool>(new(1, 2, true)));
-        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, 2, false)));
-        await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<SetFollowCommand, bool>(new(1, 1, true)));
+        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true)));
+        Assert.False(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), true)));
+        Assert.True(await _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(2), false)));
+        await Assert.ThrowsAsync<ValidationException>(() => _context.SendAsync<SetFollowCommand, bool>(new(1, ChatTestContext.PublicId(1), true)));
     }
 
     /// <summary>Business exceptions become their status codes in one place.</summary>

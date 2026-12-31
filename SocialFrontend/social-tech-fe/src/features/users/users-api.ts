@@ -2,6 +2,7 @@ import { objectToFormData } from '@/common/utils/object-to-form-data';
 import { toQueryString } from '@/common/utils/query-string';
 import { httpClient } from '@/shared/api/http-client';
 import type {
+    ChangePasswordRequest,
     FollowersResponse,
     ForgotPasswordRequest,
     ResetForgotPasswordRequest,
@@ -23,11 +24,14 @@ export const usersApi = {
     resetForgotPassword(payload: ResetForgotPasswordRequest) {
         return httpClient.post<ApiResponse<boolean>>('/api/User/reset_password', payload);
     },
-    follow(userIdTarget: number) {
-        return httpClient.post('/api/User/follow', userIdTarget);
+    changePassword(payload: ChangePasswordRequest) {
+        return httpClient.post<ApiResponse<string>>('/api/User/change_password', payload);
     },
-    unfollow(userIdTarget: number) {
-        return httpClient.post('/api/User/unfollow', userIdTarget);
+    follow(publicId: string) {
+        return httpClient.post<ApiResponse<boolean>>(`/api/User/follow/${publicId}`);
+    },
+    unfollow(publicId: string) {
+        return httpClient.post<ApiResponse<boolean>>(`/api/User/unfollow/${publicId}`);
     },
     getFollowers(userTargetId?: number, page = 1, limit = 10) {
         const query = toQueryString({

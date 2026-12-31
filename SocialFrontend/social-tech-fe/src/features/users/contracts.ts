@@ -18,13 +18,21 @@ export type UserProfile = {
     recentPosts: UserRecentPost[];
     postCounts: number;
     isPermissionEdit: boolean;
+    /** The viewer follows this person. */
+    isFollowing: boolean;
+    /** This person follows the viewer. */
+    isFollower: boolean;
 };
 
 export type UpdateUserRequest = {
     displayName?: string;
-    password?: string;
     bio?: string;
     profileImageUrl?: File;
+};
+
+export type ChangePasswordRequest = {
+    currentPassword: string;
+    newPassword: string;
 };
 
 export type FollowerUser = {

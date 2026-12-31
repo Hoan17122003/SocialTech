@@ -24,7 +24,7 @@ public sealed class ResetPasswordHandler(
         user.PasswordHash = passwords.HashPassword(command.NewPassword.Trim());
         await users.SaveChangesAsync(cancellationToken);
         await cache.RemoveAsync(key, cancellationToken);
-        await sessions.DeleteAllSessionsAsync(user.Id, cancellationToken);
+        await sessions.DeleteAllSessionsAsync(user.Id, cancellationToken: cancellationToken);
         return default;
     }
 }

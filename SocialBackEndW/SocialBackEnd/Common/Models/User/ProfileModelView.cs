@@ -13,6 +13,12 @@ public record ProfileModelView
     public int FollowingsCount { set; get; }
     public List<PostModelView> RecentPosts { set; get; }
     public bool IsPermissionEdit { set; get; }
+
+    /// <summary>The viewer follows this person.</summary>
+    public bool IsFollowing { set; get; }
+
+    /// <summary>This person follows the viewer. Direct chat needs both.</summary>
+    public bool IsFollower { set; get; }
 };
 
 public record PostModelView

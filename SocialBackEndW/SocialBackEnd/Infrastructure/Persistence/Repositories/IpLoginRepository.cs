@@ -19,6 +19,8 @@ public sealed class IpLoginRepository : RepositoryBase<IPLogin>, IUserLoginRepos
         => DbContext.IPLogins.Where(x => x.UserId == userId && x.RefreshToken == refreshTokenHash).ExecuteDeleteAsync(cancellationToken);
 
     /// <inheritdoc />
-    public Task DeleteAllSessionsAsync(int userId, CancellationToken cancellationToken = default)
-        => DbContext.IPLogins.Where(x => x.UserId == userId).ExecuteDeleteAsync(cancellationToken);
+    public Task DeleteAllSessionsAsync(int userId, string? exceptRefreshTokenHash = null, CancellationToken cancellationToken = default)
+        => DbContext.IPLogins
+            .Where(x => x.UserId == userId && (exceptRefreshTokenHash == null || x.RefreshToken != exceptRefreshTokenHash))
+            .ExecuteDeleteAsync(cancellationToken);
 }

@@ -54,16 +54,26 @@ public sealed class UserController : ControllerBase
     }
 
     [Authorize]
-    [HttpPost("follow")]
-    public Task<IActionResult> FollowAccount(
-        [FromBody] int userIdTarget, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
-        => SetFollowAsync(handler, userIdTarget, true, cancellationToken);
+    [HttpPost("change_password")]
+    public async Task<IActionResult> ChangePassword(
+        [FromBody] RequestChangePassword request, [FromServices] ICommandHandler<ChangePasswordCommand, Unit> handler, CancellationToken cancellationToken)
+    {
+        await handler.HandleAsync(
+            new ChangePasswordCommand(User.GetUserId(), request.CurrentPassword, request.NewPassword, Request.Cookies[AuthController.RefreshCookie]), cancellationToken);
+        return Ok(ApiResponse<string>.Ok("Đổi mật khẩu thành công.", "Success"));
+    }
 
     [Authorize]
-    [HttpPost("unfollow")]
+    [HttpPost("follow/{publicId:guid}")]
+    public Task<IActionResult> FollowAccount(
+        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
+        => SetFollowAsync(handler, publicId, true, cancellationToken);
+
+    [Authorize]
+    [HttpPost("unfollow/{publicId:guid}")]
     public Task<IActionResult> UnFollowAccount(
-        [FromBody] int userIdTarget, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
-        => SetFollowAsync(handler, userIdTarget, false, cancellationToken);
+        [FromRoute] Guid publicId, [FromServices] ICommandHandler<SetFollowCommand, bool> handler, CancellationToken cancellationToken)
+        => SetFollowAsync(handler, publicId, false, cancellationToken);
 
     [Authorize]
     [HttpGet("followers")]
@@ -72,6 +82,6 @@ public sealed class UserController : ControllerBase
         => Ok(ApiResponse<List<DetailUserFollow>>.Ok(
             await handler.HandleAsync(new GetFollowersQuery(User.GetUserId(), request.Paganation), cancellationToken)));
 
-    private async Task<IActionResult> SetFollowAsync(ICommandHandler<SetFollowCommand, bool> handler, int targetUserId, bool isFollowing, CancellationToken cancellationToken)
-        => Ok(ApiResponse<bool>.Ok(await handler.HandleAsync(new SetFollowCommand(User.GetUserId(), targetUserId, isFollowing), cancellationToken)));
+    private async Task<IActionResult> SetFollowAsync(ICommandHandler<SetFollowCommand, bool> handler, Guid targetPublicId, bool isFollowing, CancellationToken cancellationToken)
+        => Ok(ApiResponse<bool>.Ok(await handler.HandleAsync(new SetFollowCommand(User.GetUserId(), targetPublicId, isFollowing), cancellationToken)));
 }

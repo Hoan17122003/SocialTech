@@ -14,7 +14,7 @@ namespace SocialBackEnd.Presentation.Controllers;
 [ApiController]
 public sealed class AuthController : ControllerBase
 {
-    private const string RefreshCookie = "refreshToken";
+    internal const string RefreshCookie = "refreshToken";
 
     [HttpPost("login")]
     public async Task<IActionResult> Login(

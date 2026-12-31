@@ -59,7 +59,9 @@ public sealed class UserRepository : RepositoryBase<User>, IUserRepository
                         post.UpdatedAtUtc ?? post.CreatedAtUtc
                     ))
                     .ToList(),
-                IsPermissionEdit = false
+                IsPermissionEdit = false,
+                IsFollowing = x.Followers.Any(follow => follow.FollowerId == viewerId),
+                IsFollower = x.Followings.Any(follow => follow.FollowingId == viewerId)
             })
             .FirstOrDefaultAsync(cancellationToken);
     }
