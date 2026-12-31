@@ -37,4 +37,17 @@ public sealed class ApiProtectionTests
     [Fact]
     public void Ai_needs_a_login()
         => Assert.NotEmpty(typeof(GeminiController).GetCustomAttributes(typeof(AuthorizeAttribute), true));
+
+    /// <summary>The uploader chooses the content type, so only types that cannot run scripts are opened in the browser.</summary>
+    [Theory]
+    [InlineData("image/png", true)]
+    [InlineData("video/mp4", true)]
+    [InlineData("IMAGE/JPEG; charset=x", true)]
+    [InlineData("image/svg+xml", false)]
+    [InlineData("text/html", false)]
+    [InlineData("application/xhtml+xml", false)]
+    [InlineData("rác", false)]
+    [InlineData(null, false)]
+    public void Only_harmless_files_open_in_the_browser(string? contentType, bool expected)
+        => Assert.Equal(expected, MediaController.CanShowInBrowser(contentType));
 }
