@@ -47,7 +47,8 @@ public static class ServiceDependencyInjection
         services.Configure<GeminiOptions>(configuration.GetSection(GeminiOptions.SectionName));
         services.Configure<CassandraOptions>(configuration.GetSection(CassandraOptions.SectionName));
 
-        services.AddHttpClient<IEmailAccessTokenProvider, OAuth2AccessTokenProvider>();
+        services.AddHttpClient();
+        services.AddSingleton<IEmailAccessTokenProvider, OAuth2AccessTokenProvider>();
         services.AddSingleton<IChatRealtime, SignalRChatRealtime>();
         services.AddSingleton<IChatPresence, RedisChatPresence>();
         services.AddHostedService<ChatPresenceWorker>();
@@ -58,7 +59,7 @@ public static class ServiceDependencyInjection
         services.AddSingleton<ICallTokenIssuer, LiveKitTokenIssuer>();
         services.AddSingleton<LiveKitWebhookVerifier>();
         services.AddHostedService<CallTimeoutWorker>();
-        services.AddScoped<IEmailPortOut, MailAdapter>();
+        services.AddSingleton<IEmailPortOut, MailAdapter>();
         services.AddScoped<IEmailNotificationService, NotificationService>();
         services.AddSingleton<INotificationRealtime, SignalRNotificationRealtime>();
         services.AddSingleton<IApplicationEventPublisher, KafkaEventPublisher>();

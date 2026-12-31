@@ -51,22 +51,23 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
     {
         // Envelope tells consumers the event type and carries the serialized payload.
         var envelope = new IntegrationEventEnvelope(eventType, DateTime.UtcNow, key, payload);
-        var topic = TopicOf(eventType);
+        var topic = TopicOf(eventType, _options.Topics);
         var result = await _producer.ProduceAsync(
             topic, new Message<string, string> { Key = key, Value = JsonSerializer.Serialize(envelope, JsonOptions) }, cancellationToken);
         _logger.LogInformation("Published Kafka event {EventType} to topic {Topic} at offset {Offset}", eventType, topic, result.Offset.Value);
     }
 
-    /// <summary>New event types need no entry; slow handlers (AI, virus scan, mass email) belong in Background so they delay nobody else.</summary>
-    private string TopicOf(string eventType) => eventType switch
+    /// <summary>New event types need no entry; slow handlers (AI, virus scan) belong in Background so they delay nobody else.</summary>
+    public static string TopicOf(string eventType, KafkaTopicOptions topics) => eventType switch
     {
-        nameof(WelcomeEmailRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => _options.Topics.Notification,
-        nameof(CommentCreatedIntegrationEvent) => _options.Topics.CommentCreate,
-        nameof(ChatMessageSentIntegrationEvent) => _options.Topics.ChatMessageSent,
+        nameof(WelcomeEmailRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => topics.Notification,
+        nameof(CommentCreatedIntegrationEvent) => topics.CommentCreate,
+        nameof(ChatMessageSentIntegrationEvent) => topics.ChatMessageSent,
         nameof(ArticleSubmittedIntegrationEvent) or nameof(CommentSubmittedIntegrationEvent) or nameof(NotifyFollowersIntegrationEvent)
             or nameof(ProfileImageUploadedIntegrationEvent) or nameof(ChatImagesSentIntegrationEvent)
-            => _options.Topics.Background,
-        _ => _options.Topics.DomainEvents
+            => topics.Background,
+        nameof(EmailFollowersIntegrationEvent) => topics.MassEmail,
+        _ => topics.DomainEvents
     };
 
     /// <inheritdoc />

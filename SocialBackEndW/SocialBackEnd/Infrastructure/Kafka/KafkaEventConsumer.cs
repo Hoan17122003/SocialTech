@@ -89,6 +89,12 @@ public sealed class KafkaEventConsumer : BackgroundService
             },
             new TopicSpecification
             {
+                Name = _options.Topics.MassEmail,
+                NumPartitions = 3,
+                ReplicationFactor = 1
+            },
+            new TopicSpecification
+            {
                 Name = _options.Topics.DeadLetter,
                 NumPartitions = 1,
                 ReplicationFactor = 1
@@ -162,7 +168,7 @@ public sealed class KafkaEventConsumer : BackgroundService
         var config = new ConsumerConfig
         {
             BootstrapServers = _options.BootstrapServers,
-            GroupId = _lane == KafkaLane.Fast ? _options.ConsumerGroupId : $"{_options.ConsumerGroupId}-background",
+            GroupId = GroupOf(_lane, _options.ConsumerGroupId),
             AutoOffsetReset = AutoOffsetReset.Earliest,
             EnableAutoCommit = false,
             AllowAutoCreateTopics = true
@@ -170,9 +176,7 @@ public sealed class KafkaEventConsumer : BackgroundService
 
         using var consumer = new ConsumerBuilder<string, string>(config).Build();
 
-        consumer.Subscribe(_lane == KafkaLane.Fast
-            ? [_options.Topics.Notification, _options.Topics.DomainEvents, _options.Topics.CommentCreate, _options.Topics.ChatMessageSent]
-            : [_options.Topics.Background]);
+        consumer.Subscribe(TopicsOf(_lane, _options.Topics));
 
         // Vòng lặp chính: liên tục đọc message cho tới khi app shutdown.
         while (!stoppingToken.IsCancellationRequested)
@@ -216,6 +220,25 @@ public sealed class KafkaEventConsumer : BackgroundService
         // Close giúp consumer rời group gọn gàng và commit/cleanup trạng thái nội bộ.
         consumer.Close();
     }
+
+    /// <summary>The topics each lane reads. Every topic belongs to exactly one lane.</summary>
+    public static string[] TopicsOf(KafkaLane lane, KafkaTopicOptions topics) => lane switch
+    {
+        KafkaLane.Fast => [topics.DomainEvents, topics.CommentCreate, topics.ChatMessageSent],
+        KafkaLane.Background => [topics.Background],
+        KafkaLane.AccountEmail => [topics.Notification],
+        KafkaLane.MassEmail => [topics.MassEmail],
+        _ => throw new ArgumentOutOfRangeException(nameof(lane))
+    };
+
+    // Account mail shares the group of the fast lane, which read this topic before: a new group would start at the
+    // oldest record and send every stored welcome and password mail again.
+    private static string GroupOf(KafkaLane lane, string baseGroup) => lane switch
+    {
+        KafkaLane.Background => $"{baseGroup}-background",
+        KafkaLane.MassEmail => $"{baseGroup}-mass-email",
+        _ => baseGroup
+    };
 
     /// <summary>
     /// Handles one record. Returns only when it was handled or parked in the dead-letter topic,
@@ -287,10 +310,12 @@ public sealed class KafkaEventConsumer : BackgroundService
 
 /// <summary>
 /// Bulkhead: slow and fast events have separate consumers. In one queue, a content check of 15 seconds would hold back
-/// every comment and chat preview behind it.
+/// every comment and chat preview behind it. A password mail waits for neither those nor the mails to all followers.
 /// </summary>
 public enum KafkaLane
 {
     Fast,
-    Background
+    Background,
+    AccountEmail,
+    MassEmail
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -169,14 +170,14 @@ public sealed class InMemoryPresence : IChatPresence
 
 public sealed class InMemoryOnceGuard : IOnceGuard
 {
-    public Dictionary<string, string> Values { get; } = [];
-
+    // Mails are claimed in parallel.
+    public ConcurrentDictionary<string, string> Values { get; } = [];
     public Task<string?> ClaimAsync(string key, string value, TimeSpan? timeToLive)
         => Task.FromResult(Values.TryAdd(key, value) ? null : Values[key]);
 
     public Task ReleaseAsync(string key)
     {
-        Values.Remove(key);
+        Values.TryRemove(key, out _);
         return Task.CompletedTask;
     }
 }

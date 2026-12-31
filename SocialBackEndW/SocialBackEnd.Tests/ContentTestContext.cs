@@ -82,6 +82,11 @@ public sealed class ContentTestContext : IDisposable
             return Task.CompletedTask;
         });
 
+        Publisher.PublishAsync(Arg.Any<EmailFollowersIntegrationEvent>(), default!).ReturnsForAnyArgs(call =>
+        {
+            Broker.Enqueue(Envelope(call.ArgAt<EmailFollowersIntegrationEvent>(0)));
+            return Task.CompletedTask;
+        });
         _services = new ServiceCollection()
             .AddLogging()
             .AddDbContext<AppDbContext>(options => _ = (MySqlServer is null
