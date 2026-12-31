@@ -145,12 +145,12 @@ flowchart LR
     end
     P <-->|"SignalR: StartCall, AcceptCall,<br/>call.incoming, call.updated"| H[ChatHub]
     P -->|"HTTP keepalive: rời cuộc gọi"| C[ChatController]
-    H --> A[CallAdapter]
+    H --> A[Features/Calls]
     C --> A
     T[CallTimeoutWorker<br/>mỗi 5 giây] --> A
-    A --> R[(CallRegistry<br/>trong bộ nhớ)]
+    A --> R[(Redis:<br/>RedisCallRegistry)]
     A --> J[LiveKitTokenIssuer]
-    A --> M[ChatAdapter:<br/>ghi nhật ký vào chat]
+    A --> M[ChatMessageDelivery:<br/>ghi nhật ký vào chat]
     K <-->|"WebRTC: hình, tiếng"| L[LiveKit]
     L -->|"webhook: ai vào, ai rời"| V[LiveKitWebhookController] --> A
 ```
@@ -162,8 +162,9 @@ Chiều ngược lại thì có: LiveKit gọi về backend qua **webhook** mỗ
 | File | Vai trò |
 |---|---|
 | [CallSession.cs](../../SocialBackEnd/Domain/Entities/CallSession.cs) | Luật của một cuộc gọi: trạng thái từng người, khi nào kết thúc |
-| [CallRegistry.cs](../../SocialBackEnd/Application/Services/CallRegistry.cs) | Giữ các cuộc gọi đang chạy, mọi thay đổi qua một khóa |
-| [CallAdapter.cs](../../SocialBackEnd/Application/Services/CallAdapter.cs) | Kiểm tra quyền, đổ chuông, báo thay đổi, ghi nhật ký |
+| [RedisCallRegistry.cs](../../SocialBackEnd/Infrastructure/Call/RedisCallRegistry.cs) | Giữ các cuộc gọi đang chạy, phát hiện hai thay đổi trùng nhau |
+| [Features/Calls/Commands](../../SocialBackEnd/Application/Features/Calls/Commands/) | Bắt đầu, nhận, rời, hết giờ: mỗi việc một file |
+| [CallPublisher.cs](../../SocialBackEnd/Application/Features/Calls/CallPublisher.cs) | Báo thay đổi, ghi nhật ký |
 | [LiveKitTokenIssuer.cs](../../SocialBackEnd/Infrastructure/Call/LiveKitTokenIssuer.cs) | Ký token vào phòng |
 | [LiveKitWebhookController.cs](../../SocialBackEnd/Presentation/Controllers/LiveKitWebhookController.cs), [LiveKitWebhookVerifier.cs](../../SocialBackEnd/Infrastructure/Call/LiveKitWebhookVerifier.cs) | Nhận tin từ LiveKit và kiểm tra chữ ký |
 | [CallTimeoutWorker.cs](../../SocialBackEnd/Infrastructure/Call/CallTimeoutWorker.cs) | Dọn cuộc gọi không ai nhận hoặc người đã mất kết nối |
@@ -296,14 +297,14 @@ flowchart TD
     C -->|Sai| D{Gọi 1-1 và<br/>một bên đã rời?}
     D -->|Đúng| E
     D -->|Sai| F([Tiếp tục])
-    E --> G[Xóa khỏi CallRegistry,<br/>báo mọi người,<br/>ghi một dòng vào chat]
+    E --> G[Xóa khỏi Redis,<br/>báo mọi người,<br/>ghi một dòng vào chat]
 ```
 
-### 6.3 Vì sao mọi thay đổi đi qua một khóa
+### 6.3 Vì sao mọi thay đổi đi qua một chỗ
 
-Hai người cùng cúp máy ở cùng một mili giây. Nếu không khóa, cả hai luồng cùng thấy "vừa kết thúc" và chat có hai dòng nhật ký. `CallRegistry.Use` cho từng việc vào lần lượt, và **chụp lại kết quả ngay trong khóa**, nên đúng một luồng thấy khoảnh khắc kết thúc.
+Hai người cùng cúp máy ở cùng một mili giây. Nếu không kiểm soát, cả hai luồng cùng thấy "vừa kết thúc" và chat có hai dòng nhật ký. `ICallRegistry.UseAsync` đọc trạng thái, sửa, rồi chỉ ghi nếu Redis **chưa đổi** từ lúc đọc. Người ghi sau phải đọc lại và làm lại, nên đúng một luồng thấy khoảnh khắc kết thúc.
 
-Trong khóa chỉ có tính toán trên bộ nhớ. Gửi SignalR và ghi database đều nằm ngoài. Đặt chúng vào trong thì một database chậm sẽ làm mọi cuộc gọi trong hệ thống đứng chờ.
+Bên trong chỉ có tính toán trên bộ nhớ. Gửi SignalR và ghi database đều nằm ngoài, vì phần bên trong có thể chạy lại: đặt chúng vào đó thì một thông báo có thể gửi hai lần.
 
 ### 6.4 Ai biết chắc một người đã rời
 
@@ -473,11 +474,11 @@ Có hai phần mở rộng độc lập:
 ```mermaid
 flowchart TB
     subgraph Nay["Hiện tại"]
-        B1[1 backend<br/>CallRegistry trong bộ nhớ] -.-> L1[1 LiveKit]
-    end
-    subgraph Sau["Khi lớn hơn"]
         B2[Backend 1] --> R[(Redis:<br/>trạng thái cuộc gọi)]
         B3[Backend 2] --> R
+        B2 -.-> L1[1 LiveKit]
+    end
+    subgraph Sau["Khi LiveKit quá tải"]
         L2[LiveKit 1] --> R2[(Redis của LiveKit)]
         L3[LiveKit 2] --> R2
     end
@@ -486,11 +487,12 @@ flowchart TB
 
 **Media.** LiveKit chạy nhiều node khi có Redis, nhưng **mỗi phòng nằm trọn trên một node**. Với giới hạn 20 người thì không đáng ngại. Benchmark do LiveKit công bố cho một phòng 150 người cùng gửi và nhận video 720p trên máy 16 nhân: CPU 85%, gửi ra 93 MB mỗi giây. Đó là số của nhà phát triển trên máy của họ; container ở đây chỉ được cấp 1 GB RAM và chưa đo tải.
 
-**Báo hiệu.** `CallRegistry` nằm trong bộ nhớ, nên hiện chỉ chạy được **một** backend. Với hai backend, An gọi qua server 1 còn Bình bấm nhận ở server 2 sẽ nhận "cuộc gọi đã kết thúc". Các hướng:
+**Báo hiệu.** Trạng thái nằm trong Redis, nên An gọi qua server 1 và Bình nhận ở server 2 vẫn được. Mới kiểm chứng bằng test, chưa chạy hai backend thật. Các hướng đã cân nhắc:
 
 | Hướng | Nhận xét |
 |---|---|
-| Lưu cuộc gọi trong Redis, sửa bằng script Lua | Hợp nhất: đã có Redis, và Lua thay được vai trò của khóa |
+| **Đã chọn:** lưu trong Redis, chỉ ghi khi chưa ai sửa | Quy tắc vẫn viết bằng C# trong `CallSession` |
+| Lưu trong Redis, sửa bằng script Lua | Không phải làm lại khi va chạm, nhưng quy tắc phải viết lại bằng Lua |
 | Khóa phân tán (Redlock) quanh code hiện tại | Ít sửa code, nhưng phải xử lý khóa hết hạn giữa chừng |
 | Định tuyến mọi thành viên của một hội thoại về cùng server | Không cần Redis, nhưng load balancer phải hiểu hội thoại |
 | Dùng LiveKit làm nguồn sự thật duy nhất | Gọn cho phần "ai trong phòng", nhưng LiveKit không biết "đang đổ chuông" |
@@ -502,7 +504,7 @@ flowchart TB
 | SFU cho mọi cuộc gọi | Một đường code, nhóm 20 người | Tốn băng thông server cả với 1-1 | Tiền băng thông của 1-1 quá lớn |
 | Tự chạy LiveKit | Không trả tiền theo phút, dữ liệu ở nhà | Tự vận hành, một địa điểm | Người dùng ở nhiều châu lục |
 | Backend không gọi LiveKit, chỉ nhận webhook | Ít phụ thuộc, dễ test | Không đuổi được người khỏi phòng | Cần kiểm duyệt cuộc gọi |
-| Trạng thái trong bộ nhớ | Đơn giản, khóa thường là đủ | Khởi động lại là quên; chỉ một server | Cần server thứ hai |
+| Trạng thái trong Redis, chung một key | Nhiều server, khởi động lại không mất | Redis hỏng thì không gọi được | Hàng trăm cuộc gọi cùng lúc: tách key |
 | Chờ thêm 10 giây sau khi LiveKit báo mất người | Chịu được mạng chập chờn, tải lại tab | Người kia chờ khoảng nửa phút | Người dùng phàn nàn chờ lâu |
 | Webhook chỉ ghi nhận, bộ quét mới kết thúc cuộc gọi | Một nơi duy nhất ra quyết định | Trễ thêm tối đa 5 giây | Cần phản ứng tức thì |
 | Giới hạn 20 người | Theo cách Teams làm với nhóm chat | Nhóm lớn không gọi được | Đã đo tải |
@@ -545,7 +547,7 @@ flowchart TB
 Chạy test luật cuộc gọi:
 
 ```bash
-cd SocialBackEndW && dotnet test SocialBackEnd.Tests --filter "FullyQualifiedName~CallAdapterTests"
+cd SocialBackEndW && dotnet test SocialBackEnd.Tests --filter "FullyQualifiedName~CallTests"
 ```
 
 Xem số liệu thật: mở `edge://webrtc-internals` hoặc `chrome://webrtc-internals` trong lúc gọi video. Tìm `outbound-rtp` và xem có mấy dòng video (mỗi mức simulcast một dòng). Thu nhỏ cửa sổ ở máy bên kia và xem mức cao ngừng gửi.

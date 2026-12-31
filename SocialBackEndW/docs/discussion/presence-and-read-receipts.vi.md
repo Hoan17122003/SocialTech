@@ -108,7 +108,7 @@ Các file liên quan:
 | [RedisChatPresence.cs](../../SocialBackEnd/Infrastructure/chat/RedisChatPresence.cs) | Ba script và cách đọc trạng thái |
 | [ChatPresenceWorker.cs](../../SocialBackEnd/Infrastructure/chat/ChatPresenceWorker.cs) | Gia hạn và quét theo nhịp |
 | [ChatHub.cs](../../SocialBackEnd/Infrastructure/chat/ChatHub.cs) | Nhận sự kiện nối và ngắt |
-| [ChatAdapter.cs](../../SocialBackEnd/Application/Services/ChatAdapter.cs) | `NotifyPresenceAsync`: quyết định báo cho ai |
+| [AnnouncePresence.cs](../../SocialBackEnd/Application/Features/Chat/Commands/AnnouncePresence.cs) | Quyết định báo cho ai |
 
 ### 5.1 Vào trang
 
@@ -118,12 +118,12 @@ sequenceDiagram
     participant A as Trình duyệt An
     participant H as ChatHub
     participant R as Redis
-    participant S as ChatAdapter
+    participant S as AnnouncePresence
     participant B as Trình duyệt Bình
     A->>H: Nối SignalR
     H->>R: HoldScript(An, connectionId, 30 giây)
     R-->>H: 1 = An chưa có trong online
-    H->>S: NotifyPresenceAsync(An)
+    H->>S: AnnouncePresenceCommand(An)
     S->>S: Lấy bạn chat 1-1, bỏ người đã chặn nhau
     S->>R: Đọc trạng thái mới nhất của An
     S->>B: chat.presence.changed (isOnline = true)
@@ -420,7 +420,7 @@ Redis được chọn thay vì một công nghệ mới còn vì dự án đã c
 
 ## 12. Giới hạn hiện tại
 
-- **Cuộc gọi và giới hạn tần suất vẫn ở trong bộ nhớ** (`CallRegistry`, `ChatRateLimiter`). Presence và tin nhắn chạy được trên nhiều server, cuộc gọi thì chưa: chỉ nên mở nhiều server sau khi chuyển `CallRegistry` sang Redis.
+- **Cuộc gọi và giới hạn tần suất cũng nằm trong Redis** (`RedisCallRegistry`, `RedisChatRateLimiter`), nên không phần nào của chat còn gắn với một server. Đổi lại, Redis hỏng thì không gọi được.
 - **Hai tin báo sát nhau có thể tới sai thứ tự.** Server 1 báo offline cùng lúc server 2 báo online thì trình duyệt có thể nhận ngược. Lần tải inbox sau sẽ sửa lại. Cách khắc phục hẳn là kèm số phiên bản vào tin báo.
 - **Mỗi lần quét lấy tối đa 200 người.** Khi 10.000 người rớt cùng lúc trên một server, cần khoảng 50 nhịp (hơn 4 phút) để báo hết, nhiều server thì nhanh hơn. Phần trạng thái cũng chờ theo, vì "online" là còn nằm trong danh sách.
 - **Chỉ báo cho người đã có chat 1-1.** Thành viên nhóm mà bạn chưa từng chat riêng chỉ có trạng thái lúc tải danh sách, không cập nhật trực tiếp.

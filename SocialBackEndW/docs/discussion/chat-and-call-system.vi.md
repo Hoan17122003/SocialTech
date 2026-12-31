@@ -51,15 +51,15 @@ Có hai nơi để chat, dùng chung một component `ChatPanel`:
 flowchart LR
     B[Trình duyệt] <-->|SignalR: tin nhắn, báo hiệu cuộc gọi| H[ChatHub]
     B -->|REST: lịch sử, ảnh, nhóm, tìm kiếm| C[ChatController]
-    H --> A[ChatAdapter / CallAdapter]
+    H --> A[Features/Chat, Features/Calls]
     C --> A
     A --> S[(MySQL: hội thoại, thành viên)]
     A --> K[(Cassandra: tin nhắn, biểu cảm)]
-    A --> R[(Redis: chống gửi trùng, online)]
+    A --> R[(Redis: chống gửi trùng, online,<br/>cuộc gọi, giới hạn tốc độ)]
     H <-->|backplane giữa các server| R
     A --> M[(MinIO: ảnh)]
     A -->|hàng đợi trong bộ nhớ| W[SideEffectWorker]
-    W --> Q[Kafka] --> P[SideEffectProcessor]
+    W --> Q[Kafka] --> P[UpdatePreviewAndSearch]
     W -.->|Kafka lỗi| P
     P --> S
     P --> E[(Elasticsearch: tìm kiếm)]
@@ -71,7 +71,7 @@ Backend theo **Hexagonal Architecture**: `Application` chỉ biết các interfa
 | Tầng | File chính |
 |---|---|
 | Cửa vào | `Presentation/Controllers/ChatController.cs`, `Infrastructure/chat/ChatHub.cs` |
-| Nghiệp vụ | `Application/Services/ChatAdapter.cs`, `CallAdapter.cs`, `ChatAccessPolicy.cs`, `CallRegistry.cs` |
+| Nghiệp vụ | `Application/Features/Chat/*`, `Application/Features/Calls/*` (mỗi use case một file) |
 | Domain | `Domain/Entities/ChatMessage.cs`, `ChatConversation.cs`, `CallSession.cs` |
 | Hạ tầng | `Infrastructure/chat/*`, `Infrastructure/Call/*`, `Infrastructure/Elasticsearch/ElasticsearchChatSearchIndex.cs` |
 
@@ -86,7 +86,7 @@ Backend theo **Hexagonal Architecture**: `Application` chỉ biết các interfa
 ```mermaid
 sequenceDiagram
     participant A as Trình duyệt A
-    participant S as ChatAdapter
+    participant S as SendMessage
     participant R as Redis
     participant C as Cassandra
     participant B as Trình duyệt B
@@ -138,9 +138,9 @@ Chỉ giữ trên đường gửi những việc người dùng cần để th�
 | Bản mới, thời gian xử lý ở server, 157 tin | Trung vị 2,3–2,9 ms; p95 7–15 ms (3 lần chạy) |
 | Bản mới, từ lúc gõ ở A tới khi hiện ở B, 20 tin | Trung vị 50–62 ms, gồm cả thời gian công cụ điều khiển trình duyệt |
 
-**Đọc số này cho đúng:** đo trên một máy, code thật, nhưng MySQL được thay bằng SQLite, còn Cassandra và Redis thay bằng bộ nhớ. Số này cho thấy *phần code* không còn là nút thắt; nó **không phải** độ trễ khi chạy thật. Khi chạy thật, xem dòng log `Chat message ... delivered in ... ms`.
+**Đọc số này cho đúng:** đo trên một máy, code thật, nhưng MySQL được thay bằng SQLite, còn Cassandra và Redis thay bằng bộ nhớ. Số này cho thấy *phần code* không còn là nút thắt; nó **không phải** độ trễ khi chạy thật. Khi chạy thật, xem dòng log `SendMessageCommand took ... ms` (mức Debug, hoặc Warning khi quá 500 ms).
 
-**Hướng khác:** *transactional outbox* bảo đảm không mất việc nền khi server chết, và dự án đã dùng Debezium cho bài viết. Chat chưa dùng vì tin nhắn nằm ở Cassandra, không chung transaction với bảng outbox ở MySQL. Hiện tại nếu server chết đột ngột, vài preview hoặc bản ghi tìm kiếm có thể thiếu, nhưng **tin nhắn thì không mất**.
+**Hướng khác:** *transactional outbox* bảo đảm không mất việc nền khi server chết, và dự án dùng nó cho bài viết và bình luận (`OutboxRelayWorker`). Chat chưa dùng vì tin nhắn nằm ở Cassandra, không chung transaction với bảng outbox ở MySQL. Hiện tại nếu server chết đột ngột, vài preview hoặc bản ghi tìm kiếm có thể thiếu, nhưng **tin nhắn thì không mất**.
 
 **Keyword:** hot path, tail latency p95 p99, System.Threading.Channels, BackgroundService, circuit breaker, transactional outbox, prepared statement
 
@@ -206,7 +206,7 @@ Nhóm trên 20 người không phát "đang gõ" và "đã xem": mỗi lần gõ
 
 ### Giới hạn tốc độ
 
-`ChatRateLimiter` cấp cho mỗi người một "xô" 20 lượt, đầy lại 1 lượt mỗi giây, dùng cho gửi tin, thả biểu cảm và gọi. Tín hiệu nhỏ (đang gõ, đã xem) có xô riêng: 30 lượt, đầy lại 10 lượt mỗi giây. Người dùng thường không chạm tới, còn script gửi liên tục thì bị chặn với lỗi 429.
+`RedisChatRateLimiter` cấp cho mỗi người một "xô" 20 lượt, đầy lại 1 lượt mỗi giây, dùng cho gửi tin, thả biểu cảm và gọi. Tín hiệu nhỏ (đang gõ, đã xem) có xô riêng: 30 lượt, đầy lại 10 lượt mỗi giây. Người dùng thường không chạm tới, còn script gửi liên tục thì bị chặn với lỗi 429.
 
 **Keyword:** last-read watermark, presence, Page Visibility API, throttle vs debounce, heartbeat, lease, token bucket
 
@@ -286,7 +286,7 @@ sequenceDiagram
 - Cuộc gọi nhóm vẫn tiếp tục khi có người rời. Thành viên vào muộn bằng cách bấm nút gọi.
 - Token chỉ mở **một phòng**, sống 5 phút (chỉ cần lúc kết nối lần đầu).
 
-Trạng thái cuộc gọi nằm trong `CallRegistry`, mọi thay đổi chạy trong một khóa. Nếu không, hai người cùng tắt máy có thể ghi hai dòng nhật ký.
+Trạng thái cuộc gọi nằm trong Redis (`RedisCallRegistry`). Mỗi thay đổi chỉ được ghi khi chưa ai sửa trước, nếu có thì làm lại. Nếu không, hai người cùng tắt máy có thể ghi hai dòng nhật ký.
 
 ### Vì sao chọn LiveKit (SFU)
 
@@ -455,11 +455,11 @@ Cần HTTPS (Caddy hoặc Nginx đứng trước) để dùng được micro và
 cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 ```
 
-75 test chạy service và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Năm test cần Redis thật và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
+108 test chạy handler và truy vấn SQL thật trên SQLite trong bộ nhớ, gồm: quyền, gửi trùng, sửa, xóa, trả lời, biểu cảm, ảnh giả, chưa đọc, luật cuộc gọi, Kafka treo, token LiveKit, chặn, giới hạn tốc độ, thông báo, online và đã xem. Các test cần Redis thật (online, cuộc gọi, giới hạn tốc độ) và bị bỏ qua nếu thiếu biến `SOCIALTECH_TEST_REDIS` (ví dụ `127.0.0.1:6390`).
 
 | Phần | Đã kiểm tra bằng | Chưa kiểm tra |
 |---|---|---|
-| Nghiệp vụ backend | 75 test tự động | |
+| Nghiệp vụ backend | 108 test tự động | |
 | Online, đã xem trên hai server | Hai tiến trình backend, Redis 7.0.11 thật, có tắt đột ngột một server | Redis Cluster, nhiều nghìn kết nối |
 | Giao diện, realtime | 42 kịch bản trên Edge, tối đa 3 người dùng cùng lúc; 15 lần rời trang khi đang gọi | Firefox, Safari |
 | Gọi thoại, video | LiveKit 1.14.1 thật, camera mô phỏng, 2 và 3 người, webhook khi tab sập và khi đổi tab | 20 người, mạng khác nhau, TURN |
@@ -476,7 +476,7 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 - [ ] Tìm `chao` ra tin có chữ `chào`.
 - [ ] Gọi video giữa hai máy khác nhau.
 - [ ] Rời nhóm khi người khác đang gửi: không nhận thêm tin.
-- [ ] Xem log `delivered in ... ms` để có độ trễ thật.
+- [ ] Bật mức Debug và xem log `SendMessageCommand took ... ms` để có độ trễ thật.
 
 **Keyword:** test pyramid, test double, end-to-end testing, fake media stream
 
@@ -484,7 +484,7 @@ cd SocialBackEndW && dotnet test SocialBackEnd.Tests
 
 | Giới hạn | Khi nào cần xử lý | Cách làm |
 |---|---|---|
-| Cuộc gọi (`CallRegistry`) và giới hạn tốc độ (`ChatRateLimiter`) nằm trong bộ nhớ của một server | Khi chạy từ 2 backend | Chuyển sang Redis; load balancer cần sticky session cho SignalR. Online và tin nhắn đã chạy được trên nhiều server |
+| Mọi cuộc gọi nằm chung một key Redis | Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key. Khi chạy từ 2 backend, load balancer cần sticky session cho SignalR |
 | Redis ngừng thì không gửi được tin và mất realtime | Khi cần độ sẵn sàng cao | Redis Sentinel hoặc Cluster |
 | Không ai đọc topic `socialtech.dead-letter` | Khi vận hành thật | Cảnh báo khi topic có tin, công cụ gửi lại |
 | Backend khởi động lại thì mất trạng thái cuộc gọi đang diễn ra | Khi triển khai thường xuyên | Như trên |

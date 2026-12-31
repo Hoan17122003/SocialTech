@@ -1,0 +1,844 @@
+# Refactor backend: bài học về pattern, đọc từ code thật
+
+Tài liệu này đi qua 15 chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+
+1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
+2. **Trước**: code cũ (trích từ commit `a1bb4e6`).
+3. **Suy nghĩ**: vì sao đi tới cách sửa này, đã cân nhắc hướng nào khác.
+4. **Sau**: code đang chạy, kèm link file.
+5. **Đánh đổi**: cái giá phải trả, và khi nào không nên làm vậy.
+
+Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md](../architecture/backend-architecture.vi.md).
+
+## Mục lục
+
+| Bài | Pattern | Giải quyết |
+|---|---|---|
+| [1](#bài-1) | Port vào/ra, Dependency Inversion | Nghiệp vụ dính vào HTTP và thư viện |
+| [2](#bài-2) | CQRS, mỗi use case một handler | Class vài trăm dòng ôm mọi việc |
+| [3](#bài-3) | Decorator | Đo thời gian mà không sửa nghiệp vụ |
+| [4](#bài-4) | Exception mang ý nghĩa nghiệp vụ | Lỗi quyền trả 500 |
+| [5](#bài-5) | Phiên theo thiết bị, token đúng mục đích | Đăng nhập máy thứ hai bị lỗi |
+| [6](#bài-6) | Unit of Work và Transactional Outbox | Lưu xong nhưng mất sự kiện |
+| [7](#bài-7) | Strategy và Template Method | `switch` dài trong Kafka consumer |
+| [8](#bài-8) | Fan-out, Idempotent Consumer | Gửi email trùng, message quá lớn |
+| [9](#bài-9) | Bulkhead | Việc chậm chặn việc nhanh |
+| [10](#bài-10) | Kiểm duyệt nền, State, Null Object | Người dùng phải chờ AI |
+| [11](#bài-11) | Read model và keyset pagination | Bảng tin nạp dư dữ liệu |
+| [12](#bài-12) | Cache-aside bằng Decorator | Mọi lượt xem đều vào database |
+| [13](#bài-13) | Optimistic locking và Memento | Cuộc gọi chỉ chạy được trên một server |
+| [14](#bài-14) | Token bucket | Giới hạn tốc độ sai đối tượng |
+| [15](#bài-15) | Fitness function | Kiến trúc hỏng dần theo thời gian |
+
+## Hai câu hỏi dùng cho mọi bài
+
+Pattern là câu trả lời có tên cho một vấn đề lặp lại. Nếu chưa nói được vấn đề thì chưa cần pattern. Trước mỗi lần sửa, hãy hỏi:
+
+1. **Khi yêu cầu X thay đổi, phải sửa bao nhiêu file?** Càng nhiều file, trách nhiệm càng bị chia sai.
+2. **Nếu hỏng đúng ở dòng này thì sao?** Mất mạng, server chết, chạy hai lần. Câu này tìm ra phần lớn lỗi trong tài liệu này.
+
+---
+
+<a id="bài-1"></a>
+## Bài 1. Port vào/ra: nghiệp vụ không biết HTTP là gì
+
+**Vấn đề.** Use case đăng nhập tự đọc IP và tự ghi cookie. Muốn test đăng nhập phải dựng `HttpContext` giả. Muốn đăng nhập từ một kênh khác (ví dụ app gọi qua gRPC) phải viết lại.
+
+**Trước**, trong `AuthenticationAdapter.LoginAsync`:
+
+```csharp
+var isHttpsRequest = _httpContextAccessor.HttpContext?.Request.IsHttps == true;
+
+_httpContextAccessor.HttpContext?.Response.Cookies.Append("refreshToken", refreshToken, new CookieOptions
+{
+    HttpOnly = true,
+    Secure = isHttpsRequest,
+    SameSite = isHttpsRequest ? SameSiteMode.None : SameSiteMode.Lax,
+    Expires = DateTimeOffset.UtcNow.AddDays(1)
+});
+```
+
+**Suy nghĩ.** Tự hỏi: "cookie thuộc nghiệp vụ hay thuộc cách giao tiếp?". Nghiệp vụ chỉ cần *tạo ra* refresh token. Trình duyệt giữ nó ở đâu là chuyện của HTTP. Vậy:
+
+- **Port vào** (ai gọi mình): interface của use case. Controller, SignalR hub, Kafka consumer là **adapter vào**.
+- **Port ra** (mình cần gì): interface như `ITokenService`, `IUserRepository`. JWT, MySQL, Redis là **adapter ra**.
+
+Mũi tên phụ thuộc luôn chỉ vào trong. Đó là chữ D trong SOLID: phần quan trọng không phụ thuộc phần dễ thay đổi.
+
+**Sau.** Handler trả dữ liệu thuần ([Login.cs](../../SocialBackEnd/Application/Features/Auth/Commands/Login.cs)):
+
+```csharp
+/// <summary>The refresh token is separate because it belongs in a cookie; how that is written is the controller's business.</summary>
+public sealed record LoginResult(LoginResponse Response, string RefreshToken);
+```
+
+Controller lo phần HTTP ([AuthController.cs](../../SocialBackEnd/Presentation/Controllers/AuthController.cs)):
+
+```csharp
+var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+var result = await handler.HandleAsync(new LoginCommand(request.Email, request.Password, ipAddress), cancellationToken);
+Response.Cookies.Append(RefreshCookie, result.RefreshToken, new CookieOptions
+{
+    HttpOnly = true,
+    Secure = Request.IsHttps,
+    SameSite = Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+    Expires = DateTimeOffset.UtcNow.AddDays(1)
+});
+return Ok(result.Response);
+```
+
+**Đánh đổi.** Thêm một record và một lần chuyển dữ liệu. Đổi lại, test đăng nhập không cần HTTP. Mình **cố ý giữ** `IFormFile` ở tầng Application dù nó là kiểu của ASP.NET Core: bọc lại sẽ thêm một lớp mà chưa ai cần. Kiến trúc là công cụ, không phải luật tuyệt đối.
+
+---
+
+<a id="bài-2"></a>
+## Bài 2. CQRS: mỗi use case một handler
+
+**Vấn đề.** `ChatAdapter` dài hơn 700 dòng và nhận 14 dependency. `ArticleAdapterPort` ôm cả bài viết lẫn bình luận, và chính việc dùng chung đó gây lỗi: hàm `BuildAttachmentEntities(articleId, files)` được gọi với **id của bình luận**, nên ảnh của bình luận số 77 bị gắn vào bài viết số 77.
+
+**Trước**, trong `CreateCommentOfArticle`:
+
+```csharp
+fileUploadUrls = BuildAttachmentEntities(commentSaved.Id, fileUrl);
+var attachmentCount = await _attachmentRepository.AddAttachmentsAsync(fileUploadUrls);
+```
+
+**Suy nghĩ.** Dấu hiệu của class ôm quá nhiều việc: mỗi method chỉ dùng 3 trong 14 dependency. CQRS tách theo câu hỏi "có thay đổi dữ liệu không?":
+
+- **Command** thay đổi dữ liệu: cần quy tắc, transaction, sự kiện.
+- **Query** chỉ đọc: cần nhanh, có thể gọi lại hoặc cache.
+
+Hai loại có nhu cầu trái ngược, nên không nên ép dùng chung một model.
+
+**Sau.** Hai interface là toàn bộ "framework" ([UseCases.cs](../../SocialBackEnd/Application/Abstractions/UseCases.cs)):
+
+```csharp
+public interface ICommandHandler<in TCommand, TResult>
+{
+    /// <summary>Runs the use case. Business errors are thrown as AppException.</summary>
+    Task<TResult> HandleAsync(TCommand command, CancellationToken cancellationToken = default);
+}
+```
+
+Một use case là một file, gồm dữ liệu vào và handler ([RenameGroup.cs](../../SocialBackEnd/Application/Features/Chat/Commands/RenameGroup.cs)):
+
+```csharp
+public sealed record RenameGroupCommand(int UserId, Guid ConversationKey, string Title);
+
+public sealed class RenameGroupHandler(
+    ChatGroupRules rules, IChatConversationRepository conversations, ChatNotifier notifier) : ICommandHandler<RenameGroupCommand, Unit>
+{
+    /// <summary>Renames a group. Owner only.</summary>
+    public async Task<Unit> HandleAsync(RenameGroupCommand command, CancellationToken cancellationToken = default)
+    {
+        var (userId, conversationKey, title) = command;
+        if (string.IsNullOrWhiteSpace(title)) throw new ValidationException("Tên nhóm là bắt buộc.");
+        ChatGroupRules.ValidateTitleLength(title);
+        var conversation = await rules.RequireGroupAsync(userId, conversationKey, cancellationToken);
+        ChatGroupRules.RequireOwner(conversation, userId);
+
+        conversation.Rename(title);
+        await conversations.SaveChangesAsync(cancellationToken);
+        await notifier.ConversationChangedAsync(conversation, [], cancellationToken);
+        return default;
+    }
+}
+```
+
+Nhìn constructor là biết use case đụng tới gì. Controller chỉ nhận đúng handler nó cần:
+
+```csharp
+[HttpGet("inbox")]
+public async Task<IActionResult> GetInbox(
+    [FromQuery] Paganation paganation, [FromServices] IQueryHandler<GetInboxQuery, IReadOnlyList<ConvertstationResultModel>> handler, CancellationToken cancellationToken)
+    => Success(await handler.HandleAsync(new GetInboxQuery(UserId, paganation), cancellationToken));
+```
+
+Lỗi ảnh bình luận biến mất nhờ cách viết không thể sai: thêm file vào chính đối tượng `comment`, EF tự điền khóa ngoại.
+
+**Phần dùng chung để ở đâu?** Handler **không gọi handler khác**, vì sẽ tạo chuỗi phụ thuộc khó đoán. Logic chung nằm trong service nhỏ có một nhiệm vụ, ví dụ [ChatMessageDelivery.cs](../../SocialBackEnd/Application/Features/Chat/ChatMessageDelivery.cs) dùng cho cả gửi tin và ghi nhật ký cuộc gọi.
+
+**Đánh đổi.**
+
+- Nhiều file hơn. Tìm bằng tên use case thay vì cuộn một file dài.
+- Không dùng MediatR: gọi thẳng interface thì IDE nhảy được tới code và không thêm thư viện. MediatR có ích khi cần nhiều pipeline behavior.
+- Vẫn dùng chung một database. Tách database đọc và ghi chỉ đáng làm khi số đo cho thấy đọc và ghi cản nhau.
+- `GetInbox` có một lần ghi (tạo phòng chat cộng đồng khi thành viên mở lần đầu). Đây là ngoại lệ có chủ ý, gọi lại không đổi kết quả, và có comment ngay tại chỗ.
+
+---
+
+<a id="bài-3"></a>
+## Bài 3. Decorator: đo thời gian mà không sửa nghiệp vụ
+
+**Vấn đề.** Muốn tối ưu phải biết use case nào chậm. Trước đây chỉ gửi tin nhắn có đo, bằng code chen vào giữa nghiệp vụ.
+
+**Trước**, trong `ChatAdapter.SendMessageAsync`:
+
+```csharp
+var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+// ... 60 dòng nghiệp vụ ...
+_logger.LogInformation(
+    "Chat message {MessageId} delivered in {ElapsedMs:F1} ms.",
+    message.MessageId,
+    System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+```
+
+**Suy nghĩ.** Việc đo giống nhau ở khoảng 50 use case. Copy là sai. Kế thừa một lớp cha buộc mọi handler dính vào nó. Decorator **cùng interface** với thứ nó bọc, nên người gọi không biết có nó.
+
+**Sau** ([TimedHandlers.cs](../../SocialBackEnd/Application/Abstractions/TimedHandlers.cs)):
+
+```csharp
+/// <summary>Decorator that measures a command without the handler knowing it.</summary>
+public sealed class TimedCommandHandler<TCommand, TResult>(
+    ICommandHandler<TCommand, TResult> inner, ILogger<TimedCommandHandler<TCommand, TResult>> logger) : ICommandHandler<TCommand, TResult>
+{
+    /// <inheritdoc />
+    public Task<TResult> HandleAsync(TCommand command, CancellationToken cancellationToken = default)
+        => UseCaseTimer.MeasureAsync(typeof(TCommand).Name, () => inner.HandleAsync(command, cancellationToken), logger);
+}
+```
+
+Lúc đăng ký DI, mỗi handler được bọc tự động ([UseCaseDependencyInjection.cs](../../SocialBackEnd/Infrastructure/Extensions/UseCaseDependencyInjection.cs)):
+
+```csharp
+services.AddScoped(handler);
+services.AddScoped(port, sp => ActivatorUtilities.CreateInstance(sp, closedDecorator, sp.GetRequiredService(handler)));
+```
+
+Use case quá 500 ms ghi mức Warning, còn lại mức Debug. Chỉ ghi **tên**, không ghi nội dung, vì request chứa mật khẩu và tin nhắn riêng.
+
+**Đánh đổi.** Khi debug phải bước qua thêm một lớp. Đăng ký bằng reflection chạy lúc khởi động, nên thiếu dependency chỉ lộ lúc chạy. Test `All_handlers_can_be_resolved` bù lại điểm yếu này.
+
+---
+
+<a id="bài-4"></a>
+## Bài 4. Lỗi nghiệp vụ là kiểu dữ liệu, không phải chuỗi
+
+**Vấn đề.** Xóa bình luận của người khác trả 500 thay vì 403. Nguyên nhân là một dòng `using`: code dùng nhầm `ForbiddenException` của thư viện **Minio**, middleware không nhận ra nên coi là lỗi lạ.
+
+**Suy nghĩ.** Tầng nghiệp vụ mà import được thư viện lưu file thì sớm muộn cũng nhầm như vậy. Sửa gốc gồm hai phần: có exception riêng của mình, và **cấm** tầng này import Minio (bài 15).
+
+**Sau.** Handler chỉ nói điều gì sai:
+
+```csharp
+if (comment.AuthorId != command.UserId) throw new ForbiddenException("Bạn không có quyền xoá bình luận này");
+```
+
+Một nơi duy nhất đổi sang mã HTTP ([GlobalExceptionMiddleware.cs](../../SocialBackEnd/Presentation/Middlewares/GlobalExceptionMiddleware.cs)):
+
+```csharp
+ForbiddenException forbiddenException => (
+    HttpStatusCode.Forbidden,
+    ApiResponse<object>.Fail(forbiddenException.Message)),
+```
+
+**Đánh đổi.** Exception chậm hơn trả về giá trị, và kiểu trả về không cho thấy lỗi nào có thể xảy ra. Hướng khác là kiểu `Result<T>`. Dự án đã dùng exception ở mọi nơi, nên giữ một cách duy nhất đáng giá hơn. Bù lại, mỗi method ghi rõ `<exception>` trong comment.
+
+---
+
+<a id="bài-5"></a>
+## Bài 5. Phiên đăng nhập: một thiết bị, một phiên
+
+**Vấn đề.** Đăng nhập điện thoại, rồi đăng nhập laptop: laptop **không nhận được refresh token**, nên bị đẩy ra khi access token hết hạn.
+
+**Trước:**
+
+```csharp
+if (!string.IsNullOrEmpty(existingIpLogin?.RefreshToken))
+{
+    return new LoginResponse(
+        AccessToken: accessToken,
+        TokenType: Constant.PrefixAuth,
+        PublicId: userPublicId,
+        Role: user.Roles.FirstOrDefault()!.ToString() ?? string.Empty
+    );
+}
+```
+
+Code giả định "đã có phiên thì không cần tạo", nhưng phiên đó nằm trong cookie của máy khác.
+
+**Suy nghĩ.** Đọc kỹ phần này còn thấy ba vấn đề bảo mật:
+
+| Vấn đề | Cách sửa |
+|---|---|
+| Refresh token (sống 1 ngày) dùng được như access token | Mỗi loại có `audience` riêng, nên bên kiểm tra access token từ chối nó |
+| Refresh token nằm nguyên văn trong database | Lưu SHA-256; người đọc được database cũng không dùng được |
+| Token đặt lại mật khẩu là JWT ký bằng cùng khóa | Thay bằng chuỗi ngẫu nhiên, dùng một lần, sống 2 phút |
+
+**Sau.** Token đúng mục đích ([JwtTokenService.cs](../../SocialBackEnd/Infrastructure/Security/JwtTokenService.cs)):
+
+```csharp
+// A different audience per purpose: the bearer handler then refuses a one-day refresh token as an access token.
+private string RefreshAudience => $"{_options.Audience}/refresh";
+
+/// <inheritdoc />
+public string CreateAccessToken(UserIdentity user) => Create(user, _options.Audience, _options.AccessTokenMinutes);
+
+/// <inheritdoc />
+public string CreateRefreshToken(UserIdentity user) => Create(user, RefreshAudience, _options.RefreshTokenMinutes);
+```
+
+Tìm phiên bằng chính token ([RefreshAccessToken.cs](../../SocialBackEnd/Application/Features/Auth/Commands/RefreshAccessToken.cs)):
+
+```csharp
+// Looked up by the token itself: comparing with "the latest login" would sign out every other device.
+if (!await sessions.SessionExistsAsync(int.Parse(refresh.User.UserId), AuthKeys.Hash(command.RefreshToken), cancellationToken))
+    throw new UnauthorizedException("Refresh token không khớp với phiên đăng nhập hiện tại.");
+```
+
+**Vì sao SHA-256 ở đây mà mật khẩu lại dùng Argon2?** Argon2 cố tình chậm để chống đoán. Token là 256 bit ngẫu nhiên, không thể đoán, nên băm nhanh là đủ.
+
+**Đánh đổi.** Mọi người phải đăng nhập lại **một lần** sau khi triển khai. Bảng phiên có nhiều dòng hơn. Refresh token chưa xoay vòng sau mỗi lần dùng; nên thêm khi cần phát hiện token bị trộm.
+
+---
+
+<a id="bài-6"></a>
+## Bài 6. Transactional Outbox: lưu dữ liệu và sự kiện cùng lúc
+
+**Vấn đề.** Tạo bài viết xong thì gửi sự kiện lên Kafka. Nếu server chết hoặc Kafka hỏng **giữa hai bước**, bài đã lưu nhưng không ai được thông báo, và không có gì để gửi lại.
+
+**Trước:**
+
+```csharp
+await _unitOfWork.CommitAsync();
+// ... server chết ở đây là mất sự kiện ...
+await _applicationEventPublisher.PublishArticleCreatedAsync(articleCreatedEvent).WaitAsync(PublishTimeout);
+```
+
+**Suy nghĩ.** MySQL và Kafka không có transaction chung. Đảo thứ tự cũng không được: gửi trước rồi lưu thất bại thì thông báo về bài không tồn tại. Lối ra: **chỉ ghi vào một nơi**. Ghi sự kiện vào một bảng MySQL, trong cùng transaction với bài viết. Một tiến trình nền đọc bảng đó và gửi đi.
+
+```mermaid
+sequenceDiagram
+    participant H as CreateArticleHandler
+    participant DB as MySQL
+    participant R as OutboxRelayWorker
+    participant K as Kafka
+    H->>DB: BEGIN, lưu bài viết và sự kiện, COMMIT
+    H-->>H: trả lời người dùng
+    loop mỗi giây
+        R->>DB: lấy sự kiện chưa gửi
+        R->>K: gửi
+        R->>DB: đánh dấu đã gửi
+    end
+```
+
+**Sau** ([CreateArticle.cs](../../SocialBackEnd/Application/Features/Articles/Commands/CreateArticle.cs)):
+
+```csharp
+await unitOfWork.ExecuteInTransactionAsync(async () =>
+{
+    await posts.AddAsync(article, cancellationToken);
+    // Saved first because the event needs the generated id; both are committed together.
+    await unitOfWork.SaveChangesAsync(cancellationToken);
+    if (needsReview) outbox.Add(article.Id, new ArticleSubmittedIntegrationEvent(article.Id));
+}, cancellationToken);
+```
+
+`ExecuteInTransactionAsync` là **Unit of Work**: nhận một đoạn việc, tự commit hoặc rollback, nên không ai quên `RollbackAsync` ([UnitOfWork.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/UnitOfWork.cs)):
+
+```csharp
+public async Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default)
+{
+    // Disposing without a commit rolls back.
+    await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+    await work();
+    await db.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+}
+```
+
+Hai chi tiết đáng học:
+
+- **Tải file trước khi mở transaction.** Tải chậm bên trong transaction sẽ giữ kết nối và khóa. MinIO không rollback được, nên khối `catch` xóa file bằng tay (*compensating action*).
+- **Relay dừng ở lỗi đầu tiên** thay vì bỏ qua, để giữ thứ tự ([OutboxRelayWorker.cs](../../SocialBackEnd/Infrastructure/Outbox/OutboxRelayWorker.cs)).
+
+**Vì sao không dùng Debezium như trước?** Repo không có cấu hình connector, nên phần đó không chạy lại được từ mã nguồn. Relay là C# thuần và test được.
+
+**Đánh đổi.**
+
+- Trễ thêm tối đa khoảng một giây, và mỗi giây có một truy vấn nhỏ.
+- Sự kiện có thể gửi **hai lần** (chết sau khi gửi, trước khi đánh dấu). Bên nhận phải chịu được, xem bài 8.
+- Email đặt lại mật khẩu **không** đi qua outbox, vì link là bí mật và không nên nằm trong database.
+- Chat không dùng outbox vì tin nhắn nằm ở Cassandra, không chung transaction với MySQL.
+
+---
+
+<a id="bài-7"></a>
+## Bài 7. Strategy và Template Method: bỏ `switch` trong consumer
+
+**Vấn đề.** Mỗi loại sự kiện mới phải sửa `KafkaEventConsumer`: thêm `case`, thêm vào danh sách `RepeatableEvents`. Hạ tầng Kafka lẫn với nội dung email.
+
+**Trước:**
+
+```csharp
+switch (envelope.EventType)
+{
+    case nameof(WelcomeEmailRequestedIntegrationEvent):
+        {
+            // Event yêu cầu gửi email chào mừng/xác thực tài khoản.
+            var emailService = scope.ServiceProvider.GetRequiredService<IEmailNotificationService>();
+            var payload = DeserializePayload<WelcomeEmailRequestedIntegrationEvent>(envelope);
+            var model = new WelcomeEmailModel(payload.Username, payload.VerifyLink);
+            await emailService.SendEmailAsync(payload.Email, model, cancellationToken);
+            break;
+        }
+            // ... thêm 4 case, tổng hơn 130 dòng ...
+```
+
+**Suy nghĩ.** `switch` theo loại, mỗi nhánh một thuật toán, là dấu hiệu kinh điển của **Strategy**: mỗi nhánh thành một class, chọn class theo khóa. Bước giải mã JSON giống nhau ở mọi nhánh, nên đặt một lần ở lớp cha. Đó là **Template Method**: lớp cha giữ khung, lớp con điền phần khác nhau.
+
+**Sau.** Lớp cha ([IntegrationEventHandler.cs](../../SocialBackEnd/Application/Abstractions/IntegrationEventHandler.cs)):
+
+```csharp
+public abstract class IntegrationEventHandler<TEvent> : IIntegrationEventHandler where TEvent : class
+{
+    /// <inheritdoc />
+    public Task HandleAsync(string payload, CancellationToken cancellationToken)
+        => HandleAsync(
+            JsonSerializer.Deserialize<TEvent>(payload, JsonSerializerOptions.Web)
+                ?? throw new JsonException($"The payload of {typeof(TEvent).Name} is empty."),
+            cancellationToken);
+
+    /// <summary>Reacts to the event.</summary>
+    public abstract Task HandleAsync(TEvent integrationEvent, CancellationToken cancellationToken);
+}
+```
+
+Consumer không còn biết sự kiện nào cụ thể ([KafkaEventConsumer.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventConsumer.cs)):
+
+```csharp
+private async Task HandleMessageAsync(IntegrationEventEnvelope envelope, CancellationToken cancellationToken)
+{
+    // Tạo scope mới cho mỗi message để lấy dependency scoped đúng vòng đời.
+    using var scope = _serviceScopeFactory.CreateScope();
+    var handlers = scope.ServiceProvider.GetKeyedServices<IIntegrationEventHandler>(envelope.EventType).ToList();
+    if (handlers.Count == 0) _logger.LogWarning("Unsupported Kafka event type: {EventType}", envelope.EventType);
+    foreach (var handler in handlers) await handler.HandleAsync(envelope.Payload, cancellationToken);
+}
+```
+
+Thêm phản ứng mới là thêm một class. Không sửa file cũ, đúng chữ O trong SOLID.
+
+**Đánh đổi.** Đọc consumer không thấy ngay ai xử lý; phải tìm "các class kế thừa `IntegrationEventHandler<X>`". Nếu chỉ có hai nhánh và không tăng, `switch` vẫn đơn giản hơn. Đổi tên class sự kiện sẽ làm message đang nằm trong Kafka không tìm được handler.
+
+---
+
+<a id="bài-8"></a>
+## Bài 8. Fan-out theo lô và Idempotent Consumer
+
+**Vấn đề.** Một message chứa id và email của **mọi** người theo dõi. Tác giả có 1 triệu người theo dõi thì message vượt giới hạn 1 MB của Kafka. Email gửi tuần tự, và Kafka gửi lại message thì mọi người nhận hai email.
+
+**Trước:**
+
+```csharp
+FollowerUserIds = post.Author.Followers
+    .Select(userFollow => userFollow.FollowerId)
+    .ToList(),
+EmailUserFollow = post.Author.Followers
+    .Select(userFollow => userFollow.Follower.Email)
+    .ToList(),
+```
+
+**Suy nghĩ.** Message nên nói **chuyện gì xảy ra**, không chở theo dữ liệu có thể đọc lại. Chỉ cần `ArticleId`. Còn danh sách người nhận thì chia nhỏ để nhiều server cùng làm:
+
+```mermaid
+flowchart LR
+    A[ArticleCreated<br/>chỉ có ArticleId] --> S[SplitFollowers]
+    S --> N1[NotifyFollowers<br/>người 1-100]
+    S --> N2[NotifyFollowers<br/>người 101-200]
+    S --> N3[...]
+```
+
+**Sau.** Chia lô ([SplitFollowers.cs](../../SocialBackEnd/Application/Features/Articles/EventHandlers/SplitFollowers.cs)):
+
+```csharp
+List<int> slice;
+var lastId = 0;
+do
+{
+    slice = await follows.GetFollowerIdsAsync(article.AuthorId, lastId, SliceSize, cancellationToken);
+    if (slice.Count == 0) return;
+    lastId = slice[^1];
+    // The key spreads the slices over the partitions.
+    await publisher.PublishAsync(
+        new NotifyFollowersIntegrationEvent(integrationEvent.ArticleId, slice), $"{integrationEvent.ArticleId}:{lastId}", cancellationToken);
+} while (slice.Count == SliceSize);
+```
+
+Chống trùng cho từng email ([NotifyFollowers.cs](../../SocialBackEnd/Application/Features/Articles/EventHandlers/NotifyFollowers.cs)):
+
+```csharp
+// Claimed before sending: after a crash in between one email is missing, which annoys less than a second copy.
+var claim = $"email:article:{articleId}:{user.Id}";
+try
+{
+    if (await guard.ClaimAsync(claim, "1", RememberSent) is not null) return;
+    try
+    {
+        await emails.SendEmailAsync(user.Email, model, token);
+    }
+    catch
+    {
+        await guard.ReleaseAsync(claim);
+        throw;
+    }
+}
+catch (Exception ex) when (!token.IsCancellationRequested)
+{
+    errors.Add(ex);
+}
+```
+
+`ClaimAsync` là lệnh Redis `SET key value NX`: chỉ người đầu tiên thành công. Gửi lỗi thì trả lại quyền. Lần chạy lại chỉ gửi cho những người còn thiếu.
+
+**Giữ quyền trước hay sau khi gửi?** Không có cách nào hoàn hảo, vì email và Redis không chung transaction:
+
+- Giữ **trước**: chết ở giữa thì thiếu một email.
+- Giữ **sau**: chết ở giữa thì có người nhận hai email.
+
+Ở đây thiếu một email thông báo ít phiền hơn. Nếu là email hóa đơn thì chọn ngược lại.
+
+**Đánh đổi.** Nhiều message hơn, và thêm một lệnh Redis cho mỗi email. Thông báo trong app chống trùng bằng truy vấn MySQL vì dữ liệu đã nằm ở đó.
+
+---
+
+<a id="bài-9"></a>
+## Bài 9. Bulkhead: việc chậm không chặn việc nhanh
+
+**Vấn đề.** Consumer xử lý từng message. Kiểm duyệt AI mất vài giây, gửi 100 email cũng vậy. Nếu nằm chung hàng, preview chat và thông báo bình luận phải chờ.
+
+**Suy nghĩ.** Tên gọi lấy từ vách ngăn của tàu: một khoang ngập nước thì các khoang khác vẫn khô. Chia thành hai làn, mỗi làn có topic, consumer group và luồng riêng.
+
+**Sau** ([KafkaEventConsumer.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventConsumer.cs)):
+
+```csharp
+consumer.Subscribe(_lane == KafkaLane.Fast
+    ? [_options.Topics.Notification, _options.Topics.DomainEvents, _options.Topics.CommentCreate, _options.Topics.ChatMessageSent]
+    : [_options.Topics.Background]);
+```
+
+Sự kiện nào vào làn chậm do publisher quyết định ([KafkaEventPublisher.cs](../../SocialBackEnd/Infrastructure/Kafka/KafkaEventPublisher.cs)). Hai làn là hai đối tượng của **cùng một class**:
+
+```csharp
+// Registered by hand: AddHostedService keeps only one instance per class.
+foreach (var lane in Enum.GetValues<KafkaLane>())
+    services.AddSingleton<IHostedService>(sp => ActivatorUtilities.CreateInstance<KafkaEventConsumer>(sp, lane));
+```
+
+`AddHostedService` bỏ qua lần đăng ký thứ hai của cùng một kiểu, nên phải đăng ký bằng tay. Đây là lỗi âm thầm dễ gặp.
+
+**Đánh đổi.** Thêm một topic và một luồng. Hai sự kiện ở hai làn không còn thứ tự với nhau. Muốn xử lý nhanh hơn thì tăng partition và số server; một consumer vẫn làm từng message một.
+
+---
+
+<a id="bài-10"></a>
+## Bài 10. Kiểm duyệt nền: đừng bắt người dùng chờ AI
+
+**Vấn đề.** Tạo bình luận gọi Gemini ngay trong request: chậm vài giây, và Gemini hỏng thì không ai bình luận được. Với bài viết, đoạn kiểm duyệt đã bị **comment lại**, nên bài không được kiểm duyệt.
+
+**Trước:**
+
+```csharp
+// var validateArticle = await _geminiArticlePort.ValidateArticle(articleValidateParam);
+
+// if (!validateArticle)
+// {
+//     _logger.LogInformation($"value of validate: {validateArticle}");
+//     return Constant.ResponseStatusArticle.BadParamOfArticle;
+// }
+```
+
+**Suy nghĩ.** Người dùng cần biết "đã nhận", không cần chờ kết quả. Vậy lưu với trạng thái **chờ duyệt**, trả lời ngay, và kiểm duyệt ở làn chậm. Chỉ tác giả thấy nội dung đang chờ.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    [*] --> PendingReview: đăng
+    Draft --> PendingReview: đăng
+    PendingReview --> Published: AI duyệt
+    PendingReview --> RemovedByModerator: AI từ chối
+    Published --> PendingReview: tác giả sửa nội dung
+    Published --> HiddenByAuthor: tác giả ẩn
+```
+
+**Sau.** Quy tắc chuyển trạng thái nằm trong chính entity, không rải ở nhiều handler ([Post.cs](../../SocialBackEnd/Domain/Entities/Post.cs)):
+
+```csharp
+public bool RequestStatus(PostStatus requested, bool contentChanged)
+{
+    if (Status == PostStatus.RemovedByModerator) throw new ForbiddenException("Bài viết đã bị gỡ nên không thể chỉnh sửa.");
+    // While waiting, the author's last wish is still "published".
+    if (requested == PostStatus.PendingReview) requested = PostStatus.Published;
+    if (requested == PostStatus.Locked && Status == PostStatus.Locked) return false;
+    if (requested is not (PostStatus.Draft or PostStatus.Published or PostStatus.HiddenByAuthor))
+        throw new ValidationException("Trạng thái bài viết không hợp lệ.");
+
+    if (requested == PostStatus.Published && !contentChanged && Status == PostStatus.Published) return false;
+    // Articles from before this column was used: without it an edit would be announced as a new article.
+    if (Status == PostStatus.Published) PublishedAtUtc ??= CreatedAtUtc;
+    Status = requested == PostStatus.Published ? PostStatus.PendingReview : requested;
+    return Status == PostStatus.PendingReview;
+}
+```
+
+**Bẫy tranh chấp.** AI đang đọc bản cũ thì tác giả sửa thành nội dung xấu. Nếu kết quả "đạt" được áp dụng, nội dung xấu lên trang. Cách chặn: chỉ áp dụng khi bài **chưa đổi** kể từ lúc đọc, kiểm tra và ghi trong một câu lệnh ([PostRepository.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/PostRepository.cs)):
+
+```csharp
+public async Task<bool> TryDecideAsync(int articleId, DateTime? readUpdatedAtUtc, PostStatus status, DateTime? publishedAtUtc, CancellationToken cancellationToken = default)
+    // Check and change in one statement, so an edit cannot slip in between.
+    => await DbContext.Posts
+        .Where(x => x.Id == articleId && x.Status == PostStatus.PendingReview && x.UpdatedAtUtc == readUpdatedAtUtc)
+        .ExecuteUpdateAsync(set => set
+            .SetProperty(x => x.Status, status)
+            .SetProperty(x => x.PublishedAtUtc, publishedAtUtc), cancellationToken) > 0;
+```
+
+Test `Edit_during_the_check_is_checked_again` dựng lại đúng tình huống này.
+
+**Chiều ngược lại cũng có bẫy.** Tác giả mở bài đang chờ duyệt và tải thêm ảnh; trong lúc tải, AI duyệt xong bản cũ. EF Core chỉ ghi các cột **đã đổi so với lúc đọc**. Trạng thái lúc đọc là "chờ duyệt", lúc lưu cũng là "chờ duyệt", nên EF bỏ qua cột đó, và bản mới thừa hưởng "đã duyệt" của bản cũ. Vì vậy khi cần duyệt lại phải ép ghi cột trạng thái:
+
+```csharp
+public void KeepPending(Post article) => DbContext.Entry(article).Property(x => x.Status).IsModified = true;
+```
+
+Lỗi này lọt qua lần viết đầu và chỉ lộ ra khi review lại bằng câu hỏi "nếu việc kia xen vào giữa lúc đọc và lúc ghi thì sao?". Test `Approval_during_an_edit_does_not_publish_the_edit` giữ cho nó không quay lại.
+
+**Null Object.** Máy dev không có khóa Gemini thì đặt `Moderation:Enabled=false`. DI đưa vào [DisabledContentModerator.cs](../../SocialBackEnd/Infrastructure/Gemini/DisabledContentModerator.cs), luôn trả "đạt". Handler không cần `if (enabled)`.
+
+**Đánh đổi.**
+
+- Bài hiện với người khác chậm vài giây. Giao diện phải báo "Đang kiểm duyệt", nếu không người dùng tưởng đăng lỗi.
+- AI hỏng thì nội dung **nằm chờ**, thử lại 3 lần rồi vào dead-letter. Mình chọn an toàn thay vì tự duyệt. Người vận hành phải theo dõi topic dead-letter.
+- Mỗi bài viết giờ tốn một lần gọi Gemini. Video chưa được kiểm tra.
+
+---
+
+<a id="bài-11"></a>
+## Bài 11. Read model và keyset pagination
+
+**Vấn đề.** Bảng tin nạp **toàn bộ** bình luận và cảm xúc của mỗi bài chỉ để đếm:
+
+```csharp
+    CountComment = x.Comments.Count,
+    CountReact = x.Reactions.Count
+```
+
+20 bài, mỗi bài 5.000 bình luận, là 100.000 dòng cho một lần mở trang. Bản nháp của người khác cũng lọt vào bảng tin.
+
+**Suy nghĩ.** Entity phục vụ việc **ghi**. Màn hình cần hình dạng khác: vài cột và hai con số. Đây là nửa "Q" của CQRS: tạo một hình dạng riêng để đọc và để database đếm.
+
+**Sau** ([ArticleReadStore.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleReadStore.cs)):
+
+```csharp
+private static readonly Expression<Func<Post, ArticleRow>> ToRow = x => new ArticleRow(
+    x.Id, x.AuthorId, x.Author.PublicId, x.Author.DisplayName, x.Author.ProfileImageUrl,
+    x.Title, x.Body, x.Status, x.CreatedAtUtc,
+    x.Attachments.OrderBy(a => a.Id).Select(a => a.FilePath).ToList(),
+    x.Comments.Count(c => c.Status == CommentStatus.Published || c.Status == CommentStatus.Locked),
+    x.Reactions.Count);
+```
+
+**Phân trang.** `OFFSET 10000 LIMIT 20` bắt database đọc rồi bỏ 10.000 dòng. Thêm nữa, có bài mới chen vào giữa hai lần tải thì trang 2 lặp lại bài của trang 1. **Keyset** nhớ bài cuối cùng đã thấy:
+
+```csharp
+=> await (beforeId is { } id ? Visible.Where(x => x.Id < id) : Visible)
+    .OrderByDescending(x => x.Id)
+    .Take(take)
+    .Select(ToRow)
+    .ToListAsync(cancellationToken);
+```
+
+Id tăng dần và là khóa chính, nên database nhảy thẳng tới vị trí. Không cần thêm index.
+
+**Đánh đổi.** Không nhảy được tới "trang 57", chỉ có "tải thêm". Hợp với bảng tin, không hợp với bảng quản trị. Danh sách bình luận vẫn dùng số trang vì số lượng nhỏ. Client cũ gọi `page=2` nhận lỗi 400 có hướng dẫn, thay vì nhận lại trang 1 mãi mãi.
+
+---
+
+<a id="bài-12"></a>
+## Bài 12. Cache-aside bằng Decorator
+
+**Vấn đề.** Trang đầu bảng tin giống nhau với mọi người, nhưng mỗi lượt mở đều truy vấn MySQL.
+
+**Suy nghĩ.** Ba câu phải trả lời **trước** khi cache:
+
+1. *Dữ liệu có riêng tư không?* Chỉ cache phần chung. Quyền sửa và bài đang chờ duyệt tính riêng cho từng người, sau khi lấy từ cache.
+2. *Khi nào cũ?* Xóa cache khi có bài được duyệt, sửa hoặc xóa.
+3. *Cache hỏng thì sao?* Đọc thẳng database. Trang chậm hơn, nhưng không lỗi.
+
+**Sau.** Vẫn là Decorator như bài 3, nên handler không biết có Redis ([CachedArticleReadStore.cs](../../SocialBackEnd/Infrastructure/cache/CachedArticleReadStore.cs)):
+
+```csharp
+public async Task<IReadOnlyList<ArticleRow>> GetPublishedAsync(int? beforeId, int take, CancellationToken cancellationToken = default)
+{
+    if (beforeId is not null || take > CachedRows) return await inner.GetPublishedAsync(beforeId, take, cancellationToken);
+
+    List<ArticleRow>? rows = null;
+    await TryAsync(async () => rows = await cache.GetAsync<List<ArticleRow>>(FirstPageKey, cancellationToken));
+    if (rows is null)
+    {
+        rows = [.. await inner.GetPublishedAsync(null, CachedRows, cancellationToken)];
+        await TryAsync(() => cache.SetAsync(FirstPageKey, rows, Lifetime, cancellationToken));
+    }
+
+    return rows.Take(take).ToList();
+}
+```
+
+**Vì sao vẫn cần hạn 30 giây khi đã xóa chủ động?** Có một khe hở: người A đọc database, người B sửa bài và xóa cache, rồi A mới ghi bản cũ vào cache. Hạn ngắn giới hạn thiệt hại ở 30 giây.
+
+**Đánh đổi.** Số bình luận và cảm xúc trên bảng tin có thể trễ tối đa 30 giây. Chỉ trang đầu được cache, vì gần như ai cũng đọc nó.
+
+---
+
+<a id="bài-13"></a>
+## Bài 13. Trạng thái dùng chung: optimistic locking và Memento
+
+**Vấn đề.** Cuộc gọi nằm trong bộ nhớ của một server. Thêm server thứ hai: An gọi qua server 1, Bình nhận ở server 2 và thấy "cuộc gọi đã kết thúc". Khởi động lại là mất mọi cuộc gọi.
+
+**Trước:**
+
+```csharp
+public T Use<T>(Func<Dictionary<Guid, CallSession>, T> action)
+{
+    lock (_gate)
+    {
+        var result = action(_calls);
+        foreach (var call in _calls.Values.Where(x => x.IsEnded).ToArray()) _calls.Remove(call.Id);
+        return result;
+    }
+}
+```
+
+`lock` chỉ có tác dụng trong một tiến trình.
+
+**Suy nghĩ.** Hai cách để nhiều server cùng sửa một dữ liệu:
+
+- **Khóa bi quan**: giữ khóa phân tán rồi mới sửa. Server giữ khóa mà chết thì phải chờ hết hạn.
+- **Khóa lạc quan**: cứ sửa, lúc ghi kiểm tra xem có ai sửa trước không. Có thì làm lại.
+
+Va chạm ở cuộc gọi hiếm và thao tác ngắn, nên lạc quan hợp hơn.
+
+**Sau** ([RedisCallRegistry.cs](../../SocialBackEnd/Infrastructure/Call/RedisCallRegistry.cs)):
+
+```csharp
+var before = await database.StringGetAsync(Key);
+var calls = Read(before);
+var result = action(calls);
+var after = JsonSerializer.Serialize(calls.Values.Where(x => !x.IsEnded).Select(x => x.ToSnapshot()));
+// Most uses only look; they need no write and cannot collide.
+if (after == (before.IsNull ? "[]" : before.ToString())) return result;
+
+var transaction = database.CreateTransaction();
+transaction.AddCondition(before.IsNull ? Condition.KeyNotExists(Key) : Condition.StringEqual(Key, before));
+_ = transaction.StringSetAsync(Key, after, Lifetime);
+if (await transaction.ExecuteAsync()) return result;
+```
+
+Vì `action` có thể chạy lại, nó **chỉ được sửa dữ liệu cuộc gọi**. Gửi SignalR hay ghi nhật ký phải nằm ngoài. Quy tắc này ghi trong comment của port [ICallRegistry.cs](../../SocialBackEnd/Application/Ports/Outbound/Call/ICallRegistry.cs).
+
+**Memento.** `CallSession` giữ trạng thái trong field private. Để lưu xuống Redis mà không mở các field cho mọi người, nó tự xuất và nhận một bản chụp `CallSnapshot` ([CallSession.cs](../../SocialBackEnd/Domain/Entities/CallSession.cs)):
+
+```csharp
+/// <summary>Returns the complete state for storage (Memento), so nobody else needs access to the private fields.</summary>
+public CallSnapshot ToSnapshot() => new(
+    Id, ConversationKey, IsDirect, IsVideo, CallerUserId, StartedAtUtc, AnsweredAtUtc,
+    new(_participants), new(_offlineSince), new(_mediaSessions), new(_mediaLostSince));
+```
+
+**Đánh đổi.** Redis hỏng thì không gọi được (gọi trong bộ nhớ thì vẫn được). Mọi cuộc gọi nằm chung một key, đủ cho vài trăm cuộc gọi cùng lúc; nhiều hơn thì tách mỗi cuộc gọi một key. Điểm này được ghi bằng comment `shortcut:` ngay trong code.
+
+---
+
+<a id="bài-14"></a>
+## Bài 14. Giới hạn tốc độ: đếm đúng đối tượng
+
+**Vấn đề.** REST có khai báo giới hạn 100 request/phút nhưng chưa bật. Nếu bật nguyên trạng, **cả hệ thống** dùng chung một bộ đếm, và một script có thể khóa mọi người. Giới hạn của chat thì đếm theo từng server.
+
+**Trước:**
+
+```csharp
+options.AddFixedWindowLimiter("api",
+    limiterOptions =>
+    {
+        limiterOptions.PermitLimit = 100; // Số lượng request tối đa trong một window
+        limiterOptions.Window = TimeSpan.FromMinutes(1); // Thời gian của một window
+        limiterOptions.QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst; // Xử lý request theo thứ tự đến
+        limiterOptions.QueueLimit = 0; // Không cho phép xếp hàng, trả về lỗi ngay khi vượt quá giới hạn
+    });
+```
+
+**Suy nghĩ.** Câu hỏi đầu tiên không phải "bao nhiêu" mà là "đếm **ai**". Đã đăng nhập thì đếm theo người dùng, chưa thì theo địa chỉ IP ([RateLimitExtensions.cs](../../SocialBackEnd/Presentation/Extensions/RateLimitExtensions.cs)):
+
+```csharp
+public static string GetPartition(HttpContext context)
+    => context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } userId
+        ? $"user:{userId}"
+        : $"ip:{context.Connection.RemoteIpAddress}";
+```
+
+Vì cần biết người dùng, `UseRateLimiter` phải đứng **sau** `UseAuthentication`.
+
+**Token bucket cho chat.** Mỗi người có một xô 20 lượt, đầy lại 1 lượt mỗi giây: gõ dồn vài tin thì được, gửi liên tục thì không. Đọc, tính, ghi phải là một bước, nếu không hai request song song cùng tiêu một lượt. Redis chạy script Lua như một bước duy nhất ([RedisChatRateLimiter.cs](../../SocialBackEnd/Infrastructure/chat/RedisChatRateLimiter.cs)):
+
+```lua
+tokens = math.min(burst, tokens + math.max(0, now - at) * per_second / 1000)
+local allowed = tokens >= 1
+if allowed then tokens = tokens - 1 end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', now)
+```
+
+**Đánh đổi.** Redis hỏng thì **cho qua** (*fail open*), vì được chat quan trọng hơn chặn spam. Nếu là giới hạn số lần nhập mật khẩu thì nên cân nhắc ngược lại. Giới hạn REST vẫn đếm theo từng server, đủ để chặn lạm dụng và không tốn lệnh Redis cho mỗi request.
+
+---
+
+<a id="bài-15"></a>
+## Bài 15. Fitness function: để máy giữ kiến trúc
+
+**Vấn đề.** Lỗi ở bài 4 xảy ra vì không có gì ngăn tầng Application import Minio. Tài liệu không ngăn được, review thì có lúc sót.
+
+**Sau.** Một test đọc mã nguồn và báo lỗi khi tầng trong biết tầng ngoài ([ArchitectureTests.cs](../../SocialBackEnd.Tests/ArchitectureTests.cs)):
+
+```csharp
+public void Inner_layers_do_not_depend_on_outer_ones()
+{
+    var offenders = new[] { "Application", "Domain" }
+        .SelectMany(layer => Directory.EnumerateFiles(Path.Combine(Root, layer), "*.cs", SearchOption.AllDirectories))
+        .Where(file => ForbiddenUsing().IsMatch(File.ReadAllText(file)))
+        .Select(file => Path.GetRelativePath(Root, file).Replace('\\', '/'));
+
+    Assert.Empty(offenders);
+}
+```
+
+**Cách áp dụng vào code cũ.** Lúc đầu test có danh sách ngoại lệ gồm 5 file chưa sửa. Danh sách chỉ được ngắn đi, và giờ đã về 0. Đây là cách đưa luật mới vào dự án cũ mà không phải sửa tất cả trong một lần.
+
+**Đánh đổi.** Test dựa trên regex, không hiểu cú pháp C#. Hướng chặt hơn là tách thành nhiều project để trình biên dịch chặn, nhưng phải di chuyển gần hết file.
+
+---
+
+## Các pattern có sẵn trong dự án, nên đọc thêm
+
+| Pattern | Ở đâu | Ý chính |
+|---|---|---|
+| Circuit Breaker | [ChatMessageSideEffectWorker.cs](../../SocialBackEnd/Infrastructure/chat/ChatMessageSideEffectWorker.cs) | Kafka lỗi thì bỏ qua 30 giây, làm trực tiếp trong tiến trình |
+| Failover | [GeminiClientRouter.cs](../../SocialBackEnd/Infrastructure/Gemini/GeminiClientRouter.cs) | Khóa API hết hạn mức thì chuyển sang khóa khác |
+| Producer-Consumer | [ChatMessageSideEffectQueue.cs](../../SocialBackEnd/Infrastructure/chat/ChatMessageSideEffectQueue.cs) | Gửi tin xong ngay, việc phụ làm sau |
+| Policy | [ChatAccessPolicy.cs](../../SocialBackEnd/Application/Features/Chat/ChatAccessPolicy.cs) | Một nơi duy nhất quyết định ai được vào phòng chat |
+| Factory Method | `ChatMessage.Create`, `ChatConversation.CreateGroup` | Không tạo được đối tượng sai quy tắc |
+
+## Tự kiểm tra
+
+1. Muốn gửi thêm thông báo Slack khi có bài mới, cần thêm và sửa những file nào? (Gợi ý: bài 7. Thêm một port, một adapter, một handler; chỉ sửa chỗ đăng ký DI của adapter.)
+2. Vì sao `UseAsync` của `ICallRegistry` không được gửi SignalR bên trong `action`? (Bài 13.)
+3. Relay chết ngay sau khi gửi Kafka, trước khi đánh dấu. Chuyện gì xảy ra với bài viết, với email? (Bài 6 và 8.)
+4. Đổi thứ tự `UseRateLimiter` và `UseAuthentication` thì hai người cùng công ty bị ảnh hưởng ra sao? (Bài 14.)
+5. Cache cả `isPermissionEdit` thì lỗi gì xảy ra? (Bài 12.)
+
+## Thêm một use case mới, từng bước
+
+1. Viết test trong `SocialBackEnd.Tests` mô tả hành vi mong muốn, chạy và thấy nó **đỏ**.
+2. Tạo `Application/Features/<Tên>/Commands/<UseCase>.cs` gồm record và handler.
+3. Cần hệ thống ngoài mới? Khai báo interface trong `Application/Ports/Outbound`, viết adapter trong `Infrastructure`, đăng ký DI. Handler thì được đăng ký tự động.
+4. Thêm action vào controller: đọc request, gọi handler, bọc kết quả.
+5. Có báo cho nơi khác? Dùng `IEventOutbox.Add` trong cùng transaction, và viết một `IntegrationEventHandler<T>` chịu được chạy lại.
+6. Chạy toàn bộ test. `ArchitectureTests` báo nếu phụ thuộc sai chiều hoặc thiếu đăng ký.

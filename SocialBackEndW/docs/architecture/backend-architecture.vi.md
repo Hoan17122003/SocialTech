@@ -1,0 +1,296 @@
+# Kiến trúc backend SocialTech
+
+Đọc từ trên xuống: toàn hệ thống, rồi các tầng bên trong backend, rồi từng chức năng. Lý do chọn từng pattern, kèm code trước và sau, nằm ở [refactor-design-patterns.vi.md](../discussion/refactor-design-patterns.vi.md).
+
+## 1. Toàn hệ thống
+
+```mermaid
+flowchart LR
+    FE[Trình duyệt<br/>Next.js] -->|REST| API[Backend<br/>ASP.NET Core 8]
+    FE <-->|SignalR| API
+    FE <-->|WebRTC| LK[LiveKit]
+    LK -->|webhook| API
+    API --> MY[(MySQL)]
+    API --> CA[(Cassandra)]
+    API --> RE[(Redis)]
+    API --> MI[(MinIO)]
+    API --> ES[(Elasticsearch)]
+    API <--> KA[[Kafka]]
+    API --> GE[Gemini]
+    API --> SM[SMTP]
+```
+
+| Kho | Giữ gì | Vì sao |
+|---|---|---|
+| MySQL | Tài khoản, bài viết, bình luận, thông báo, thành viên phòng chat, outbox | Cần quan hệ và transaction |
+| Cassandra | Tin nhắn, biểu cảm của tin nhắn | Chủ yếu ghi thêm, đọc theo thời gian trong một phòng |
+| Redis | Online, cuộc gọi, giới hạn tốc độ, chống trùng, cache, backplane SignalR | Mọi server cần thấy cùng một trạng thái, truy cập nhanh |
+| MinIO | Ảnh, video | Tệp lớn không nên nằm trong database |
+| Elasticsearch | Chỉ mục tìm tin nhắn | Tìm theo từ |
+| Kafka | Việc làm sau, có thể thử lại | Tách người dùng khỏi việc chậm |
+
+Nhiều kho nghĩa là dữ liệu giữa các kho **không cập nhật cùng lúc**. MySQL là nguồn chính của bài viết và Cassandra là nguồn chính của tin nhắn; cache và chỉ mục tìm kiếm chỉ là bản sao.
+
+## 2. Bên trong backend
+
+Clean Architecture cho **chiều phụ thuộc**, cộng với ý tưởng port và adapter của Hexagonal cho **đường biên**.
+
+```mermaid
+flowchart LR
+    subgraph IN["Adapter vào"]
+        C[Controller]
+        H[SignalR Hub]
+        K[Kafka consumer]
+        W[Worker định kỳ]
+    end
+    subgraph APP["Application"]
+        PI["Port vào<br/>ICommandHandler, IQueryHandler,<br/>IIntegrationEventHandler"]
+        F["Handler<br/>Features/*"]
+        PO["Port ra<br/>Ports/Outbound/*"]
+        PI --> F --> PO
+    end
+    D["Domain<br/>Entity và quy tắc"]
+    subgraph OUT["Adapter ra (Infrastructure)"]
+        R[MySQL, Redis, Cassandra,<br/>MinIO, Kafka, Gemini, SMTP]
+    end
+    C & H & K & W --> PI
+    F --> D
+    R -.->|cài đặt| PO
+```
+
+| Thư mục | Được biết | Không được biết |
+|---|---|---|
+| [Domain](../../SocialBackEnd/Domain/) | Chính nó | Database, HTTP, mọi thứ khác |
+| [Application](../../SocialBackEnd/Application/) | Domain, port | Infrastructure, Presentation, Minio, Redis, Kafka |
+| [Infrastructure](../../SocialBackEnd/Infrastructure/) | Application, Domain, thư viện | |
+| [Presentation](../../SocialBackEnd/Presentation/) | Application | |
+
+Ba điểm dễ nhầm:
+
+- SignalR hub và Kafka consumer nằm trong thư mục `Infrastructure`, nhưng **vai trò** là adapter vào. Vai trò quyết định bởi "ai gọi ai", không phải bởi tên thư mục.
+- Tất cả nằm trong **một project**. Trình biên dịch không chặn được phụ thuộc sai, nên [ArchitectureTests.cs](../../SocialBackEnd.Tests/ArchitectureTests.cs) làm việc đó.
+- `IFormFile` của ASP.NET Core vẫn được dùng trong Application. Đây là ngoại lệ có chủ ý.
+
+### Cấu trúc một chức năng
+
+```text
+Application/Features/Articles/
+├── Commands/        thay đổi dữ liệu: CreateArticle, UpdateArticle, DeleteArticle
+├── Queries/         chỉ đọc: GetNews, GetArticle
+├── EventHandlers/   phản ứng với sự kiện: ReviewArticle, SplitFollowers, NotifyFollowers
+└── ArticleMapper.cs phần dùng chung trong chức năng
+```
+
+Bốn quy tắc:
+
+1. Một use case là một file, gồm dữ liệu vào và handler.
+2. Handler không gọi handler khác. Phần dùng chung là một service nhỏ.
+3. Quy tắc của một đối tượng nằm trong entity (`Post.RequestStatus`, `CallSession`), không nằm trong controller.
+4. Query không thay đổi dữ liệu. Hai ngoại lệ có ghi chú tại chỗ: `GetInbox` tạo phòng cộng đồng ở lần mở đầu tiên, và `SearchMessages` bù chỉ mục tìm kiếm.
+
+## 3. Đường đi của một request
+
+```mermaid
+sequenceDiagram
+    participant B as Trình duyệt
+    participant M as Middleware
+    participant C as Controller
+    participant T as TimedCommandHandler
+    participant H as Handler
+    participant P as Port ra
+    B->>M: HTTP
+    M->>M: bắt lỗi, CORS, xác thực, giới hạn tốc độ
+    M->>C: request hợp lệ
+    C->>T: Command
+    T->>H: Command (bắt đầu đo)
+    H->>P: đọc, ghi
+    P-->>H: kết quả
+    H-->>C: kết quả (ghi thời gian)
+    C-->>B: ApiResponse
+```
+
+- **Lỗi:** handler ném `NotFoundException`, `ForbiddenException`...; [GlobalExceptionMiddleware.cs](../../SocialBackEnd/Presentation/Middlewares/GlobalExceptionMiddleware.cs) là nơi duy nhất đổi sang mã HTTP.
+- **Giới hạn:** 300 request/phút cho mỗi người dùng, hoặc mỗi IP nếu chưa đăng nhập, đếm theo từng server. `MediaController` và webhook LiveKit được miễn.
+- **Đăng ký DI:** [UseCaseDependencyInjection.cs](../../SocialBackEnd/Infrastructure/Extensions/UseCaseDependencyInjection.cs) tự tìm handler. Port và adapter đăng ký trong [ServiceDependencyInjection.cs](../../SocialBackEnd/Infrastructure/Extensions/ServiceDependencyInjection.cs).
+
+## 4. Đường đi của một sự kiện
+
+```mermaid
+flowchart LR
+    H[Handler] -->|cùng transaction| O[(Bảng outbox)]
+    O -->|OutboxRelayWorker<br/>mỗi giây| T{Loại sự kiện}
+    T -->|nhanh| F[[notification, domain,<br/>comment, chat]]
+    T -->|chậm| G[[socialtech.background]]
+    F --> CF[Consumer làn Fast]
+    G --> CB[Consumer làn Background]
+    CF & CB --> E[IIntegrationEventHandler]
+    CF & CB -->|hỏng 3 lần| D[[dead-letter]]
+```
+
+| Sự kiện | Phát khi | Ai xử lý | Làn |
+|---|---|---|---|
+| `WelcomeEmailRequested` | Tạo tài khoản | `SendAccountEmails.cs` | Fast |
+| `ForgetPasswordEmailRequested` | Quên mật khẩu (gửi thẳng, **không** qua outbox vì chứa link bí mật) | `SendAccountEmails.cs` | Fast |
+| `ArticleSubmitted` | Đăng hoặc sửa bài | `ReviewArticle` | Background |
+| `ArticleCreated` | Bài được duyệt lần đầu | `SplitFollowers` | Fast |
+| `NotifyFollowers` | Mỗi 100 người theo dõi (gửi thẳng) | `NotifyFollowers` | Background |
+| `CommentSubmitted` | Viết hoặc sửa bình luận | `ReviewComment` | Background |
+| `CommentCreated` | Bình luận mới được duyệt | `AnnounceComment` | Fast |
+| `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdatePreviewAndSearch` | Fast |
+
+Tên trong bảng bỏ hậu tố `IntegrationEvent`.
+
+**Cam kết giao nhận.** Sự kiện qua outbox được giao **ít nhất một lần**, nên handler phải chịu được chạy lại. Message không đọc được vào dead-letter ngay; lỗi khác thử 3 lần. Hiện chưa có công cụ tự phát lại dead-letter: người vận hành phải theo dõi topic này.
+
+## 5. Kiến trúc từng chức năng
+
+### 5.1 Đăng nhập
+
+Code: [Features/Auth](../../SocialBackEnd/Application/Features/Auth/), [JwtTokenService.cs](../../SocialBackEnd/Infrastructure/Security/JwtTokenService.cs)
+
+```mermaid
+sequenceDiagram
+    participant B as Trình duyệt
+    participant C as AuthController
+    participant H as LoginHandler
+    participant DB as MySQL
+    B->>C: email, mật khẩu
+    C->>H: LoginCommand
+    H->>DB: kiểm tra, tạo một phiên mới
+    H-->>C: access token và refresh token
+    C-->>B: access token trong body, refresh token trong cookie HttpOnly
+```
+
+- Mỗi lần đăng nhập là một phiên. Đăng xuất chỉ kết thúc phiên đó; đặt lại mật khẩu kết thúc tất cả.
+- Database chỉ giữ SHA-256 của refresh token.
+- Hai loại token có `audience` khác nhau, nên không dùng thay nhau được.
+
+### 5.2 Người dùng và theo dõi
+
+Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
+
+- Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
+- Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
+- Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả.
+
+### 5.3 Bài viết, kiểm duyệt và bảng tin
+
+Code: [Features/Articles](../../SocialBackEnd/Application/Features/Articles/), [ArticleReadStore.cs](../../SocialBackEnd/Infrastructure/Persistence/Repositories/ArticleReadStore.cs)
+
+```mermaid
+sequenceDiagram
+    participant U as Tác giả
+    participant H as CreateArticle
+    participant DB as MySQL
+    participant R as ReviewArticle
+    participant G as Gemini
+    participant S as SplitFollowers
+    participant N as NotifyFollowers
+    U->>H: nội dung và ảnh
+    H->>H: tải ảnh lên MinIO
+    H->>DB: bài PendingReview và ArticleSubmitted
+    H-->>U: "đang kiểm duyệt"
+    DB-->>R: qua outbox và Kafka
+    R->>G: kiểm tra chữ và ảnh
+    R->>DB: Published và ArticleCreated, nếu bài chưa bị sửa
+    DB-->>S: qua outbox và Kafka
+    S-->>N: mỗi message 100 người
+    N->>N: thông báo và email, bỏ qua người đã nhận
+```
+
+**Đường đọc tách riêng.** `GetNews` không dùng entity mà dùng `IArticleReadStore`, trả về đúng các cột cần hiện:
+
+```mermaid
+flowchart LR
+    Q[GetNews] --> C[CachedArticleReadStore]
+    C -->|trang đầu, 30 giây| R[(Redis)]
+    C -->|còn lại hoặc Redis lỗi| A[ArticleReadStore] --> M[(MySQL)]
+```
+
+- Trang sau gọi với `before=<id bài cuối>`; `page=2` trả lỗi 400.
+- Cache chỉ chứa phần chung. Quyền sửa và bài đang chờ duyệt được tính riêng cho người xem.
+- `Moderation:Enabled=false` tắt kiểm duyệt, dùng cho máy không có khóa Gemini.
+- Video chưa được kiểm tra nội dung.
+
+### 5.4 Bình luận
+
+Code: [Features/Comments](../../SocialBackEnd/Application/Features/Comments/)
+
+Cùng khung với bài viết: lưu chờ duyệt, `ReviewComment` quyết định, `AnnounceComment` báo cho tác giả bài, người được trả lời và những ai đang mở bài. Chỉ chữ được kiểm tra, ảnh thì chưa. Sửa bình luận sẽ kiểm duyệt lại, nhưng không thông báo lần nữa.
+
+### 5.5 Thông báo
+
+Code: [Features/Notifications](../../SocialBackEnd/Application/Features/Notifications/)
+
+`NotificationSender` là đường duy nhất tạo thông báo: ghi MySQL trước, đẩy SignalR sau. Người đang offline vẫn thấy khi quay lại. Trước khi ghi, nó bỏ qua người đã được báo về cùng một việc.
+
+### 5.6 Chat
+
+Code: [Features/Chat](../../SocialBackEnd/Application/Features/Chat/). Chi tiết: [chat-and-call-system.vi.md](../discussion/chat-and-call-system.vi.md)
+
+```mermaid
+flowchart LR
+    HUB[ChatHub] & CTL[ChatController] --> S[SendMessage]
+    S --> L[IChatRateLimiter<br/>Redis]
+    S --> P[ChatAccessPolicy<br/>MySQL]
+    S --> D[ChatMessageDelivery]
+    D --> CA[(Cassandra)]
+    D --> RT[SignalR tới thành viên]
+    D --> Q[Hàng đợi trong bộ nhớ]
+    Q --> K[[Kafka]] --> U[UpdatePreviewAndSearch]
+    Q -.->|Kafka lỗi, bỏ qua 30 giây| U
+```
+
+- Người nhận thấy tin ngay sau khi Cassandra ghi xong. Preview và tìm kiếm cập nhật sau.
+- Chat **không** dùng outbox, vì tin nhắn ở Cassandra không chung transaction với MySQL. Server chết đột ngột có thể làm thiếu vài preview, nhưng không mất tin nhắn đã ghi.
+- `ChatMessageDelivery` dùng chung cho tin của người dùng và nhật ký cuộc gọi.
+
+### 5.7 Gọi thoại và video
+
+Code: [Features/Calls](../../SocialBackEnd/Application/Features/Calls/). Chi tiết: [voice-and-video-call.vi.md](../discussion/voice-and-video-call.vi.md)
+
+```mermaid
+flowchart LR
+    HUB[ChatHub] --> C[StartCall, AcceptCall, ExitCall]
+    WK[CallTimeoutWorker] --> X[ExpireCalls]
+    WH[LiveKit webhook] --> M[SetCallMedia]
+    C & X & M --> R[ICallRegistry<br/>Redis, compare-and-set]
+    R --> S[CallSession<br/>quy tắc]
+    C & X --> P[CallPublisher<br/>SignalR và nhật ký chat]
+```
+
+- Trạng thái nằm trong Redis nên nhiều server cùng xử lý được một cuộc gọi, và khởi động lại không làm mất.
+- `CallSession` giữ mọi quy tắc. Registry chỉ lo đọc, ghi và phát hiện va chạm.
+- Hình và tiếng đi thẳng tới LiveKit, không qua backend.
+
+### 5.8 Cache cho quản trị
+
+[CacheController.cs](../../SocialBackEnd/Presentation/Controllers/CacheController.cs) đọc và xóa cache trực tiếp, chỉ dành cho `Role_Admin`.
+
+## 6. Chạy nhiều server
+
+| Phần | Nhiều server cùng chạy? | Nhờ đâu |
+|---|---|---|
+| REST | Được | Không giữ trạng thái |
+| SignalR | Được, cần sticky session ở load balancer | Backplane Redis |
+| Cuộc gọi, online, giới hạn chat | Được | Redis |
+| Outbox relay | Được | Mỗi lúc một server, giữ quyền trong Redis |
+| Kafka consumer | Được, tối đa bằng số partition | Consumer group |
+| Giới hạn REST | Mỗi server đếm riêng: N server cho phép gấp N lần | Chấp nhận |
+
+Phần này mới được kiểm chứng bằng test với Redis thật, chưa chạy thử hai backend cạnh nhau.
+
+## 7. Khi nào làm thêm
+
+Đừng làm trước. Mỗi mục có dấu hiệu để bắt đầu:
+
+| Dấu hiệu | Việc nên làm |
+|---|---|
+| Log báo use case quá 500 ms | Xem câu truy vấn của đúng use case đó trước |
+| Làn Background tồn đọng ngày càng nhiều | Tăng partition và số server |
+| Hàng trăm cuộc gọi cùng lúc | Tách mỗi cuộc gọi một key Redis |
+| MySQL quá tải vì đọc | Thêm read replica cho `IArticleReadStore` |
+| Hai nhóm cùng sửa một project và cản nhau | Tách project theo chức năng |
+| Cần chặn chính xác số request | Đưa giới hạn REST vào Redis |
+
+Cách thêm một use case mới, từng bước: xem [cuối tài liệu pattern](../discussion/refactor-design-patterns.vi.md#thêm-một-use-case-mới-từng-bước).
