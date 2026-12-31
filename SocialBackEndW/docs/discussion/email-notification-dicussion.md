@@ -1,5 +1,7 @@
 ﻿# Email Notification Discussion
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Email giờ gửi ở hai làn nền riêng và dùng lại kết nối: [bài 18](refactor-design-patterns.vi.md#bài-18).
+
 Tài liệu này giải thích cách hoạt động của notification email trong SocialBackEnd, dựa trên các file hiện có trong project: `NotificationService`, `IEmailTemplateRenderer`, `MailAdapter`, `OAuth2AccessTokenProvider`, `SmtpOptions` và các email model.
 
 ## 1. Mục tiêu thiết kế

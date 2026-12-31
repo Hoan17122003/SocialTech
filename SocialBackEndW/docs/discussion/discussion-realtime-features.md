@@ -1,5 +1,7 @@
 # Discussion: Realtime Features, WebSocket, Security, and Design Patterns
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Thông báo hiện tại: [backend-architecture, mục 5.5](backend-architecture.vi.md#55-thông-báo).
+
 ## Mục tiêu của tài liệu
 
 Tài liệu này tổng hợp lại toàn bộ phần trao đổi về:

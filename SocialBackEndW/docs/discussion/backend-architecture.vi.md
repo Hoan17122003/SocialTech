@@ -1,6 +1,8 @@
 # Kiến trúc backend SocialTech
 
-Đọc từ trên xuống: toàn hệ thống, rồi các tầng bên trong backend, rồi từng chức năng. Lý do chọn từng pattern, kèm code trước và sau, nằm ở [refactor-design-patterns.vi.md](../discussion/refactor-design-patterns.vi.md).
+Tài liệu này dành cho người sửa code backend. Hệ thống làm được gì, ai được làm gì và cách vận hành nằm ở [system-overview.vi.md](system-overview.vi.md).
+
+Đọc từ trên xuống: toàn hệ thống, rồi các tầng bên trong backend, rồi từng chức năng. Lý do chọn từng pattern, kèm code trước và sau, nằm ở [refactor-design-patterns.vi.md](refactor-design-patterns.vi.md).
 
 ## 1. Toàn hệ thống
 
@@ -135,7 +137,7 @@ flowchart LR
 
 | Sự kiện | Phát khi | Ai xử lý | Làn |
 |---|---|---|---|
-| `WelcomeEmailRequested` | Tạo tài khoản | `SendAccountEmails.cs` | AccountEmail |
+| `EmailVerificationRequested` | Tạo tài khoản, hoặc xin gửi lại link xác minh | `SendAccountEmails.cs` | AccountEmail |
 | `ForgetPasswordEmailRequested` | Quên mật khẩu (gửi thẳng, **không** qua outbox vì chứa link bí mật) | `SendAccountEmails.cs` | AccountEmail |
 | `ArticleSubmitted` | Đăng hoặc sửa bài | `ReviewArticle` | Background |
 | `ArticleCreated` | Bài được duyệt lần đầu | `SplitFollowers` | Fast |
@@ -149,7 +151,7 @@ flowchart LR
 | `ChatSearchCleanup` | Như trên | `RemoveChatFromSearch` | ChatSearch |
 | `ChatMessageSent` | Gửi, sửa, xóa tin nhắn (qua hàng đợi trong bộ nhớ) | `UpdateInboxPreview`<br/>`IndexChatMessage` | Fast<br/>ChatSearch |
 
-Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](../discussion/refactor-design-patterns.vi.md#bài-18).
+Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng chỉ làm chậm hai làn email, Elasticsearch hỏng chỉ làm chậm làn ChatSearch. Kết nối SMTP và token OAuth được dùng lại, xem [bài 18](refactor-design-patterns.vi.md#bài-18).
 
 **Hẹn giờ.** `outbox.Add(..., delay)` ghi thời điểm đến hạn vào `CreatedAtUtc`; relay bỏ qua dòng chưa đến hạn. Lịch hẹn nằm trong MySQL nên không mất khi server khởi động lại.
 
@@ -157,7 +159,7 @@ Tên trong bảng bỏ hậu tố `IntegrationEvent`. Máy chủ thư hỏng ch�
 
 **Dead-letter.** Sau khi sửa nguyên nhân, admin gọi `POST api/DeadLetter/replay` để xử lý lại. Kafka mặc định chỉ giữ tin 7 ngày. Có tin trong dead-letter thì mọi admin nhận thông báo trong app, nhắc lại mỗi giờ.
 
-**Theo dõi.** `GET api/DeadLetter/status` (chỉ admin) cho biết số tin tồn và độ trễ của từng làn trên server đó. `/health/live` cho biết tiến trình còn sống; `/health/ready` cho biết từng server phụ thuộc còn chạy không. Lý do tách ra: [bài 20](../discussion/refactor-design-patterns.vi.md#bài-20).
+**Theo dõi.** `GET api/DeadLetter/status` (chỉ admin) cho biết số tin tồn và độ trễ của từng làn trên server đó. `/health/live` cho biết tiến trình còn sống; `/health/ready` cho biết từng server phụ thuộc còn chạy không. Lý do tách ra: [bài 20](refactor-design-patterns.vi.md#bài-20).
 
 ## 5. Kiến trúc từng chức năng
 
@@ -182,7 +184,7 @@ sequenceDiagram
 - Đổi mật khẩu cần mật khẩu hiện tại. Nhập sai được đếm chung với đăng nhập sai.
 - Đổi hoặc đặt lại mật khẩu làm **mọi** access token cũ mất giá trị ngay ([AccessRevoker.cs](../../SocialBackEnd/Application/Features/Auth/AccessRevoker.cs)). Thiết bị đang dùng tự xin token mới. Kết nối SignalR đang mở thì còn sống tới khi ngắt.
 - Email chưa xác minh thì không đăng nhập được: đúng mật khẩu trả 403, sai mật khẩu vẫn trả 401. Link xác minh dẫn tới trang có nút bấm, vì nhiều chương trình thư tự mở link.
-- Frontend chỉ gửi một yêu cầu làm mới token, dù nhiều request cùng hết hạn. Lý do: [bài 17](../discussion/refactor-design-patterns.vi.md#bài-17).
+- Frontend chỉ gửi một yêu cầu làm mới token, dù nhiều request cùng hết hạn. Lý do: [bài 17](refactor-design-patterns.vi.md#bài-17).
 - Database chỉ giữ SHA-256 của refresh token.
 - Hai loại token có `audience` khác nhau, nên không dùng thay nhau được.
 
@@ -195,7 +197,7 @@ Code: [Features/Users](../../SocialBackEnd/Application/Features/Users/)
 - Chủ tài khoản xem người theo dõi ở `GET /api/User/followers` và gỡ bằng `DELETE /api/User/followers/{publicId}`. Người bị gỡ không được báo; với tài khoản riêng tư, họ mất quyền xem ngay và phải gửi yêu cầu lại.
 - Tìm người bằng `GET /api/User/search?text=`.
 - Vai trò kiểm duyệt do admin cấp ở `PUT /api/User/moderator/{publicId}`. Admin đầu tiên phải đặt trong database.
-- Tạo tài khoản và sự kiện email chào mừng nằm trong một transaction.
+- Tạo tài khoản và sự kiện email xác minh nằm trong một transaction.
 - Link đặt lại mật khẩu là chuỗi ngẫu nhiên trong Redis, sống 2 phút, dùng một lần.
 - Hồ sơ chỉ hiện bài đang chờ duyệt cho chính tác giả. `postCounts` là tổng số bài; danh sách đầy đủ lấy ở `GET /api/Article/list/Author`.
 - Ảnh đại diện mới chỉ thay ảnh cũ sau khi quét virus xong. Ảnh nhiễm bị xóa và người dùng nhận thông báo.
@@ -270,7 +272,7 @@ stateDiagram-v2
 - Người đọc gửi `report`, tác giả gửi `appeal`; cả hai vào chung một hàng đợi, cũ nhất trước.
 - Quyết định gửi kèm phiên bản người kiểm duyệt đã đọc. Nội dung đổi trong lúc đó thì trả 409.
 - Không ai được tự kiểm duyệt nội dung của mình. Bình luận dùng cùng bộ luật.
-- Vì sao như vậy: [bài 19](../discussion/refactor-design-patterns.vi.md#bài-19).
+- Vì sao như vậy: [bài 19](refactor-design-patterns.vi.md#bài-19).
 
 ### 5.4 Bình luận
 
@@ -291,7 +293,7 @@ Code: [Features/Notifications](../../SocialBackEnd/Application/Features/Notifica
 
 ### 5.6 Chat
 
-Code: [Features/Chat](../../SocialBackEnd/Application/Features/Chat/). Chi tiết: [chat-and-call-system.vi.md](../discussion/chat-and-call-system.vi.md)
+Code: [Features/Chat](../../SocialBackEnd/Application/Features/Chat/). Chi tiết: [chat-and-call-system.vi.md](chat-and-call-system.vi.md)
 
 ```mermaid
 flowchart LR
@@ -318,7 +320,7 @@ flowchart LR
 
 ### 5.7 Gọi thoại và video
 
-Code: [Features/Calls](../../SocialBackEnd/Application/Features/Calls/). Chi tiết: [voice-and-video-call.vi.md](../discussion/voice-and-video-call.vi.md)
+Code: [Features/Calls](../../SocialBackEnd/Application/Features/Calls/). Chi tiết: [voice-and-video-call.vi.md](voice-and-video-call.vi.md)
 
 ```mermaid
 flowchart LR
@@ -340,7 +342,7 @@ flowchart LR
 
 ### 5.9 Quét virus cho tệp tải lên
 
-Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanner.cs), [Infrastructure/ClamAv](../../SocialBackEnd/Infrastructure/ClamAv/). Lý do và đánh đổi: [bài 16](../discussion/refactor-design-patterns.vi.md#bài-16)
+Code: [FileScanner.cs](../../SocialBackEnd/Application/Features/Media/FileScanner.cs), [Infrastructure/ClamAv](../../SocialBackEnd/Infrastructure/ClamAv/). Lý do và đánh đổi: [bài 16](refactor-design-patterns.vi.md#bài-16)
 
 - Link ảnh giữ nguyên trong nửa giờ trên mọi server để trình duyệt cache được, và sống 60 đến 90 phút.
 - Mọi tệp được lưu ở trạng thái ẩn, quét ở làn Background, rồi mới hiện cho người khác.
@@ -409,4 +411,4 @@ Phần này mới được kiểm chứng bằng test với Redis thật, chưa 
 | Hai nhóm cùng sửa một project và cản nhau | Tách project theo chức năng |
 | Cần chặn chính xác số request | Đưa giới hạn REST vào Redis |
 
-Cách thêm một use case mới, từng bước: xem [cuối tài liệu pattern](../discussion/refactor-design-patterns.vi.md#thêm-một-use-case-mới-từng-bước).
+Cách thêm một use case mới, từng bước: xem [cuối tài liệu pattern](refactor-design-patterns.vi.md#thêm-một-use-case-mới-từng-bước).

@@ -1,14 +1,14 @@
 # Refactor backend: bài học về pattern, đọc từ code thật
 
-Tài liệu này đi qua 23 bài từ những chỗ đã sửa trong backend SocialTech. Mỗi bài có cùng một khung:
+Tài liệu này đi qua 24 bài từ những chỗ đã sửa trong backend SocialTech. Bài 1 đến 23 có cùng một khung, bài 24 là thực hành:
 
 1. **Vấn đề**: người dùng hoặc hệ thống gặp chuyện gì.
-2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, bài 17 đến 20 từ các commit sau đó).
+2. **Trước**: code cũ (trích từ commit `a1bb4e6`; bài 16 từ `5fc1b4e`, các bài sau từ những commit tiếp theo).
 3. **Suy nghĩ**: vì sao đi tới cách sửa này, đã cân nhắc hướng nào khác.
 4. **Sau**: code đang chạy, kèm link file.
 5. **Đánh đổi**: cái giá phải trả, và khi nào không nên làm vậy.
 
-Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md](../architecture/backend-architecture.vi.md).
+Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md](backend-architecture.vi.md).
 
 ## Mục lục
 
@@ -37,6 +37,18 @@ Muốn xem bức tranh tổng thể trước, đọc [backend-architecture.vi.md
 | [21](#bài-21) | Open/closed, invariant trong entity | Thêm chức năng mà ít sửa code cũ |
 | [22](#bài-22) | State machine, optimistic concurrency | Dữ liệu kín rò ra bằng nhiều đường |
 | [23](#bài-23) | Thin event, một nguồn sự thật, dọn dẹp qua outbox | Quyền mất đi khi trang vẫn đang mở |
+| [24](#bài-24) | Thực hành, từng bước | Từ một câu yêu cầu đến chức năng hoàn chỉnh |
+
+**Không có thời gian đọc hết?** Chọn theo việc đang làm:
+
+| Đang làm | Đọc |
+|---|---|
+| Thêm một chức năng | 24, 2, 19 |
+| Việc nền, Kafka, email | 6, 7, 8, 9 |
+| Hai người cùng sửa, bấm hai lần | 13, 17, 22 |
+| Trang chậm | 11, 12, 18 |
+| Quyền xem, dữ liệu kín | 19, 22, 23 |
+| Tệp tải lên | 16 |
 
 ## Hai câu hỏi dùng cho mọi bài
 
@@ -1514,6 +1526,105 @@ Vì vậy [CommunityRepository.cs](../../SocialBackEnd/Infrastructure/Persistenc
 
 ---
 
+<a id="bài-24"></a>
+
+## Bài 24. Thực hành: một chức năng từ yêu cầu đến code
+
+Các bài trước giải thích từng mảnh. Bài này đi hết một chức năng thật, theo đúng thứ tự suy nghĩ: **quản lý gỡ bài của thành viên khỏi cộng đồng** (commit `3afaf61` và `f54ea37`).
+
+### Bước 1. Hỏi cho rõ trước khi viết
+
+Yêu cầu chỉ có một câu: "quản lý gỡ được bài của thành viên". Câu đó còn để ngỏ nhiều điều:
+
+| Câu hỏi | Trả lời | Vì sao |
+|---|---|---|
+| Gỡ khỏi cộng đồng hay khỏi toàn hệ thống? | Khỏi cộng đồng | Quản lý chỉ có quyền trong cộng đồng của mình |
+| Bài của cộng đồng kín thì sao? | Chuyển thành ẩn | Rời cộng đồng kín mà vẫn hiện là làm lộ bài |
+| Gỡ được bài của quản lý khác không? | Không, chỉ chủ mới được | Giống luật cấm thành viên đã có |
+| Tác giả có biết không? | Có | Bài biến mất không lý do sẽ bị coi là lỗi |
+
+Hãy tìm luật tương tự đã có trong hệ thống trước khi nghĩ ra luật mới. Ba trong bốn câu trả lời ở trên lấy từ đó.
+
+### Bước 2. Viết test trước
+
+Mỗi dòng của bảng trên thành một trường hợp trong [CommunityTests.cs](../../SocialBackEnd.Tests/CommunityTests.cs):
+
+```csharp
+[Theory]
+[InlineData(false, PostStatus.Published, PostStatus.Published)]
+[InlineData(true,  PostStatus.Published, PostStatus.HiddenByAuthor)]
+[InlineData(false, PostStatus.Locked,    PostStatus.Locked)]
+[InlineData(true,  PostStatus.Locked,    PostStatus.RemovedByModerator)]
+public async Task Managers_remove_articles(bool isPrivate, PostStatus before, PostStatus after)
+```
+
+Hai dòng cuối không có trong yêu cầu. Chúng xuất hiện khi liệt kê: "bài có những trạng thái nào, và mỗi trạng thái thì sao?". Chính dòng cuối tìm ra lỗ hổng ở [bài 23.5](#bài-23): tác giả có thể thoát lệnh khóa.
+
+### Bước 3. Đặt mỗi luật vào đúng tầng
+
+| Luật | Cần biết gì | Đặt ở đâu |
+|---|---|---|
+| Quản lý không gỡ bài của quản lý khác | Hai tư cách thành viên | Entity: `CommunityMembership.EnsureMayRemoveArticleOf` |
+| Người gọi phải là quản lý | Database | Application: `RequireRoleAsync`, dùng lại |
+| Gỡ, xóa cache, báo tác giả theo thứ tự nào | Nhiều port | Application: [RemoveArticle.cs](../../SocialBackEnd/Application/Features/Communities/Commands/RemoveArticle.cs) |
+| Đổi trạng thái và rời cộng đồng cùng lúc | SQL | Infrastructure: `CommunityRepository.ReleaseAsync` |
+| Đường dẫn và mã HTTP | HTTP | Presentation: `CommunityController`, ba dòng |
+
+Cách chọn nhanh: luật chỉ cần dữ liệu của chính đối tượng thì vào entity. Cần hỏi nơi khác thì vào handler.
+
+### Bước 4. Viết handler như kể lại câu chuyện
+
+```csharp
+var community = await communities.GetByIdAsync(...) ?? throw new NotFoundException("...");
+var actor = await memberships.RequireRoleAsync(..., CommunityMemberRole.Moderator, ...);
+var article = await posts.GetByIdAsync(...);
+if (article is not { Status: Published or Locked } || article.CommunityId != community.Id)
+    throw new NotFoundException("Bài viết không có trong cộng đồng này.");
+actor.EnsureMayRemoveArticleOf(...);
+
+await unitOfWork.ExecuteInTransactionAsync(() => communities.RemoveArticleAsync(...));
+await feedCache.InvalidateAsync();
+if (article.AuthorId != command.UserId) await notifications.TellAsync(...);
+```
+
+Ba điều đáng để ý:
+
+- **Kiểm tra hết rồi mới ghi.** Không có lúc nào dữ liệu đổi được một nửa rồi báo lỗi quyền.
+- **Bài nháp trả về 404, không phải 403.** 403 sẽ cho quản lý biết là có một bài nháp ở đó.
+- **Xóa cache và thông báo nằm sau transaction.** Nếu transaction hỏng thì tác giả không bị báo nhầm.
+
+### Bước 5. Frontend chỉ hiện nút
+
+Nút "Gỡ khỏi cộng đồng" hiện theo `canManage` do backend trả về. Quản lý vẫn thấy nút ở bài của chủ, và nhận thông báo từ chối của backend khi bấm. Frontend không chép lại luật, vì luật nằm ở hai nơi thì sẽ có ngày lệch nhau.
+
+### Bước 6. Thử với dịch vụ thật
+
+Test tự động chạy trên SQLite và trên MySQL thật, vì hai bên chấp nhận SQL khác nhau ([bài 22.4](#bài-22)). Sau đó chạy app và bấm trên trình duyệt bằng ba tài khoản: chủ, quản lý, thành viên.
+
+**Đánh đổi.** Tác giả vẫn đăng lại vào cộng đồng được nếu còn là thành viên. Chặn điều đó cần thêm một danh sách "bài đã bị gỡ". Hiện quản lý đã có lệnh cấm, nên chưa cần.
+
+**Bài tập.** Tự làm chức năng "quản lý ghim một bài lên đầu cộng đồng", theo sáu bước trên. `Post` đã có cột `IsPinned` nhưng chưa dùng. Gợi ý câu hỏi cho bước 1: ghim được mấy bài? Bài bị gỡ hoặc bị khóa thì còn ghim không? Phân trang theo `before` xử lý bài ghim thế nào?
+
+**Keyword:** acceptance criteria, boundary case, separation of concerns, information disclosure
+
+---
+
+## Những lỗi thật và cách tìm ra
+
+Mỗi dòng là một lỗi đã xảy ra trong dự án này. Cột cuối là thói quen nên giữ.
+
+| Lỗi | Vì sao lọt qua | Tìm ra nhờ | Thói quen |
+|---|---|---|---|
+| Bình luận có tệp không lưu được | Test tạo bảng từ model, không chạy migration | Chạy app với MySQL thật | Test trên đúng schema mà người dùng có |
+| Xóa cộng đồng hỏng trên MySQL | SQLite chấp nhận câu lệnh đó | Chạy lại test trên MySQL | Database giả chỉ để chạy nhanh |
+| Tin chỉ có chữ không lưu được vào Cassandra | Test dùng kho trong bộ nhớ | Test với Cassandra thật | Mỗi adapter cần ít nhất một test với dịch vụ thật |
+| Giờ hiển thị lệch 7 tiếng | Hai bên đều "đúng", chỉ thiếu ghi chú UTC | Nhìn màn hình | Xem kết quả bằng mắt, không chỉ đọc test |
+| Bản mới lên trang mà không qua kiểm duyệt | Hai việc hiếm khi xảy ra cùng lúc | Đọc lại code và hỏi "nếu bị sửa ở giữa thì sao?" | Kiểm tra lại điều kiện ngay trong câu lệnh ghi |
+| Timeout ghi 5 giây nhưng thực tế 60 giây | Thư viện tự thử lại nhiều lần | Đo | Không tin con số cấu hình khi chưa đo |
+| Test báo sai chỗ vì sự kiện rơi vào dead-letter giả | Đối tượng giả nuốt lỗi trong im lặng | Test khẳng định "không có dead-letter" | Kiểm tra cả điều **không** được xảy ra |
+
+---
+
 ## Các pattern có sẵn trong dự án, nên đọc thêm
 
 | Pattern | Ở đâu | Ý chính |
@@ -1534,6 +1645,10 @@ Vì vậy [CommunityRepository.cs](../../SocialBackEnd/Infrastructure/Persistenc
 6. Vì sao `FindVirusAsync` ném exception khi ClamAV không trả lời, thay vì trả `null`? (Bài 16.)
 7. Người kiểm duyệt bấm "Khôi phục" sau khi tác giả vừa sửa bài. Vì sao phải trả 409? (Bài 19.)
 8. Vì sao `/health/live` không được kiểm tra MySQL? (Bài 20.)
+9. Vì sao rời cộng đồng không xóa dòng thành viên? (Bài 21.)
+10. Thêm chức năng "chia sẻ bài qua link". Phải kiểm tra gì để bài của cộng đồng kín không lộ? (Bài 22.)
+11. Một người bị cấm khi đang mở bài. Vì sao không cần đuổi họ khỏi nhóm SignalR? (Bài 23.)
+12. Vì sao hẹn lượt dọn thứ hai trong outbox mà không dùng `Task.Delay`? (Bài 23.)
 
 ## Thêm một use case mới, từng bước
 

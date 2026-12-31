@@ -1,5 +1,7 @@
 # MinIO Guide (S3) – SocialBackEnd
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Cách tải tệp lên và quét virus hiện tại: [backend-architecture, mục 5.9](backend-architecture.vi.md#59-quét-virus-cho-tệp-tải-lên) và [bài 16](refactor-design-patterns.vi.md#bài-16).
+
 Tài liệu này mô tả cách dự án **SocialBackEnd** sử dụng (và nên sử dụng) MinIO như một S3-compatible object storage để lưu trữ file/media. Nội dung dựa trên code hiện tại trong repo: `SocialBackEnd/Application/Ports/Outbound/Minio/MinioFileStoragePort.cs` (các method của port) và `SocialBackEnd/Infrastructure/Minio/MinioOptions.cs`, kèm cấu hình Docker trong `SocialBackEnd/docker-compose.yml`.
 
 > Lưu ý bảo mật: dự án hiện có các biến nhạy cảm trong `SocialBackEnd/.env.prod` (access key/secret key). Không copy secret thật vào tài liệu public và không commit secret lên git.

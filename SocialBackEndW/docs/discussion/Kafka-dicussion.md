@@ -1,5 +1,7 @@
 # Kafka Discussion
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. Topic, làn và cách xử lý lỗi hiện tại: [backend-architecture, mục 4](backend-architecture.vi.md#4-đường-đi-của-một-sự-kiện) và [bài 6 đến 9](refactor-design-patterns.vi.md#bài-6).
+
 ## 1. Mục tiêu tài liệu
 
 Tài liệu này mô tả ngược lại phần tích hợp Kafka trong hệ thống `SocialBackEnd`, tập trung vào:

@@ -1,5 +1,7 @@
 # Chat Usage Flow
 
+> **Tài liệu lịch sử.** Viết trước đợt refactor, nên tên class và luồng ở đây không còn khớp với code. API và sự kiện chat hiện tại khác hẳn bản này: [chat-and-call-system](chat-and-call-system.vi.md).
+
 ## Muc dich
 
 Tai lieu nay mo ta:
