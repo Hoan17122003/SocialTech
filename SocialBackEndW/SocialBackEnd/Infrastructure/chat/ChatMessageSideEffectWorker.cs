@@ -1,3 +1,4 @@
+using SocialBackEnd.Application.Features.Chat.EventHandlers;
 using SocialBackEnd.Application.Ports.Outbound.Events;
 using SocialBackEnd.Common.Events;
 
@@ -46,7 +47,7 @@ public sealed class ChatMessageSideEffectWorker : BackgroundService
                 if (!await TryPublishAsync(message, stoppingToken))
                 {
                     using var scope = _serviceScopeFactory.CreateScope();
-                    await scope.ServiceProvider.GetRequiredService<ChatSideEffectProcessor>().ProcessAsync(message, stoppingToken);
+                    await scope.ServiceProvider.GetRequiredService<UpdatePreviewAndSearch>().HandleAsync(message, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -80,7 +81,7 @@ public sealed class ChatMessageSideEffectWorker : BackgroundService
 
         try
         {
-            await _publisher.PublishChatMessageSentAsync(message, cancellationToken).WaitAsync(PublishTimeout, cancellationToken);
+            await _publisher.PublishAsync(message, message.ConversationKey.ToString(), cancellationToken).WaitAsync(PublishTimeout, cancellationToken);
             return true;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)

@@ -1,31 +1,10 @@
-
-using SocialBackEnd.Application.Ports.Outbound.Repositories;
-
 namespace SocialBackEnd.Application.Ports.Outbound.UoW;
 
-public interface IUnitOfWork : IDisposable
+/// <summary>Makes several changes one: repositories only collect changes, the use case decides when they are stored.</summary>
+public interface IUnitOfWork
 {
-    IUserRepository Users { get; }
-    IPostRepository Articles { get; }
-    ICommentRepository Comments { get; }
-    IAttachmentRepository Attachment { get; }
-    ICommentVoteRepository CommentVotes { get; }
-    ICommunityMembershipRepository CommunityMemberships { get; }
-    ICommunityRepository CommunityRepository { get; }
-    IContentReportRepository ContentReports { get; }
-    INotificationRepository Notifications { get; }
-    IPostMediaAssetRepository PostMediaAsset { get; }
-    IPostVoteRepository PostVotes { get; }
-    ITagRepository Tag { get; }
-    IUserFollowRepository UserFollows { get; }
-    IUserLoginRepository UserLogin { get; }
-    IChatConversationRepository ChatConversations { get; }
-    IChatConverstationParticipantRepository ChatConversationParticipants { get; }
-
-    IOutBoxRepository OutBoxMessages { get; }
-
-    Task BeginTransactionAsync();
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
-    Task RollbackAsync();
-    Task CommitAsync();
+
+    /// <summary>Runs the work in one transaction, saves and commits. An exception undoes everything.</summary>
+    Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);
 }

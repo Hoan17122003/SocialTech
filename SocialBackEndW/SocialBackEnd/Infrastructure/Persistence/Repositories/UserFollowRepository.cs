@@ -111,6 +111,15 @@ public class UserFollowRepository : RepositoryBase<UserFollow>, IUserFollowRepos
     }
 
     /// <inheritdoc />
+    public Task<List<int>> GetFollowerIdsAsync(int userId, int afterFollowerId, int take, CancellationToken cancellationToken = default)
+        => _context.UserFollows
+            .Where(x => x.FollowingId == userId && x.FollowerId > afterFollowerId)
+            .OrderBy(x => x.FollowerId)
+            .Take(take)
+            .Select(x => x.FollowerId)
+            .ToListAsync(cancellationToken);
+
+    /// <inheritdoc />
     public Task<List<int>> GetContactableIdsAsync(int userId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken = default)
         => _context.UserFollows
             .AsNoTracking()

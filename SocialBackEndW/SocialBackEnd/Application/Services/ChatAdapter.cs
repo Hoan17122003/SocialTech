@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using SocialBackEnd.Application.Ports.Inbound.Chat;
+using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Repositories;
@@ -43,7 +44,7 @@ public sealed partial class ChatAdapter : IChatPort
     private readonly IChatMessageSideEffectQueue _sideEffects;
     private readonly IChatRealtime _realtime;
     private readonly IChatPresence _presence;
-    private readonly IChatOnceGuard _onceGuard;
+    private readonly IOnceGuard _onceGuard;
     private readonly ChatRateLimiter _rateLimiter;
     private readonly ILogger<ChatAdapter> _logger;
 
@@ -59,7 +60,7 @@ public sealed partial class ChatAdapter : IChatPort
         IChatMessageSideEffectQueue sideEffects,
         IChatRealtime realtime,
         IChatPresence presence,
-        IChatOnceGuard onceGuard,
+        IOnceGuard onceGuard,
         ChatRateLimiter rateLimiter,
         ILogger<ChatAdapter> logger)
     {

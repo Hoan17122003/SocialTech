@@ -2,11 +2,9 @@ using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
-using SocialBackend.Common.Events;
+using SocialBackEnd.Common.Events;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Events;
-using SocialBackEnd.Common.Events;
-using SocialBackEnd.Domain.Entities;
 
 namespace SocialBackEnd.Infrastructure.Kafka;
 
@@ -44,60 +42,31 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
         _producer = new ProducerBuilder<string, string>(config).Build();
     }
 
-    public Task PublishWelcomeEmailRequestedAsync(User user, string verifyLink, CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public Task PublishAsync<TEvent>(TEvent integrationEvent, string key, CancellationToken cancellationToken = default) where TEvent : class
+        => PublishStoredAsync(typeof(TEvent).Name, key, JsonSerializer.Serialize(integrationEvent, JsonOptions), cancellationToken);
+
+    /// <inheritdoc />
+    public async Task PublishStoredAsync(string eventType, string key, string payload, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(user);
-
-        var payload = new WelcomeEmailRequestedIntegrationEvent(
-            user.Email,
-            user.Username,
-            verifyLink);
-
-        return PublishAsync(_options.Topics.Notification, payload, user.Id.ToString(), cancellationToken);
+        // Envelope tells consumers the event type and carries the serialized payload.
+        var envelope = new IntegrationEventEnvelope(eventType, DateTime.UtcNow, key, payload);
+        var topic = TopicOf(eventType);
+        var result = await _producer.ProduceAsync(
+            topic, new Message<string, string> { Key = key, Value = JsonSerializer.Serialize(envelope, JsonOptions) }, cancellationToken);
+        _logger.LogInformation("Published Kafka event {EventType} to topic {Topic} at offset {Offset}", eventType, topic, result.Offset.Value);
     }
 
-    public Task PublishForgetPasswordEmailRequestedAsync(User user, string resetPasswordLink, CancellationToken cancellationToken = default)
+    /// <summary>New event types need no entry; slow handlers (AI, mass email) belong in Background so they delay nobody else.</summary>
+    private string TopicOf(string eventType) => eventType switch
     {
-        ArgumentNullException.ThrowIfNull(user);
-
-        var payload = new ForgetPasswordEmailRequestedIntegrationEvent(
-            user.Email,
-            user.Username,
-            resetPasswordLink);
-
-        return PublishAsync(_options.Topics.Notification, payload, user.Id.ToString(), cancellationToken);
-    }
-
-    public Task PublishArticleCreatedAsync(ArticleCreatedIntegrationEvent payload, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(payload);
-
-        return PublishAsync(_options.Topics.DomainEvents, payload, payload.ArticleId.ToString(), cancellationToken);
-    }
-
-    public Task PublishCommentCreatedAsync(CommentCreatedIntegrationEvent payload, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(payload);
-
-        return PublishAsync(_options.Topics.CommentCreate,
-            payload,
-            payload.CommentId.ToString(),
-            cancellationToken
-        );
-    }
-
-    public Task PublishChatMessageSentAsync(ChatMessageSentIntegrationEvent payload, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(payload);
-
-        // Use ConversationKey as the Kafka partition key so all messages of the same conversation
-        // are routed to the same partition and processed in FIFO order.
-        return PublishAsync(_options.Topics.ChatMessageSent,
-            payload,
-            payload.ConversationKey.ToString(),
-            cancellationToken
-        );
-    }
+        nameof(WelcomeEmailRequestedIntegrationEvent) or nameof(ForgetPasswordEmailRequestedIntegrationEvent) => _options.Topics.Notification,
+        nameof(CommentCreatedIntegrationEvent) => _options.Topics.CommentCreate,
+        nameof(ChatMessageSentIntegrationEvent) => _options.Topics.ChatMessageSent,
+        nameof(ArticleSubmittedIntegrationEvent) or nameof(CommentSubmittedIntegrationEvent) or nameof(NotifyFollowersIntegrationEvent)
+            => _options.Topics.Background,
+        _ => _options.Topics.DomainEvents
+    };
 
     /// <inheritdoc />
     public Task PublishDeadLetterAsync(string sourceTopic, string? key, string value, string error, CancellationToken cancellationToken = default)
@@ -111,30 +80,6 @@ public sealed class KafkaEventPublisher : IApplicationEventPublisher, IDisposabl
                 { "error", Encoding.UTF8.GetBytes(error) }
             }
         }, cancellationToken);
-
-    private async Task PublishAsync<TPayload>(string topic, TPayload payload, string? key, CancellationToken cancellationToken)
-    {
-        // Envelope tells consumers the event type and carries the serialized payload.
-        var envelope = new IntegrationEventEnvelope(
-            typeof(TPayload).Name,
-            DateTime.UtcNow,
-            key,
-            JsonSerializer.Serialize(payload, JsonOptions));
-
-        // The Kafka key controls partition routing when a topic has multiple partitions.
-        var message = new Message<string, string>
-        {
-            Key = key ?? string.Empty,
-            Value = JsonSerializer.Serialize(envelope, JsonOptions)
-        };
-
-        var result = await _producer.ProduceAsync(topic, message, cancellationToken);
-        _logger.LogInformation(
-            "Published Kafka event {EventType} to topic {Topic} at offset {Offset}",
-            envelope.EventType,
-            topic,
-            result.Offset.Value);
-    }
 
     public void Dispose()
     {

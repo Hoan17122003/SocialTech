@@ -13,6 +13,7 @@ using SocialBackEnd.Application.Ports.Outbound.Repositories;
 using SocialBackEnd.Application.Ports.Outbound.Search;
 using SocialBackEnd.Common.Events;
 using SocialBackEnd.Common.Exceptions;
+using SocialBackEnd.DependencyInjection;
 using SocialBackEnd.Domain.Entities;
 using SocialBackEnd.Infrastructure.Call;
 using SocialBackEnd.Infrastructure.chat;
@@ -45,7 +46,7 @@ public sealed class ChatInfrastructureTests
     public async Task Side_effects_run_in_process_when_kafka_hangs()
     {
         var publisher = Substitute.For<IApplicationEventPublisher>();
-        publisher.PublishChatMessageSentAsync(default!, default).ReturnsForAnyArgs(new TaskCompletionSource().Task);
+        publisher.PublishAsync(Arg.Any<ChatMessageSentIntegrationEvent>(), default!, default).ReturnsForAnyArgs(new TaskCompletionSource().Task);
         var processed = new TaskCompletionSource();
         var conversations = Substitute.For<IChatConversationRepository>();
         conversations.UpdateLastMessageIfNewerAsync(default, default!, default, default, default)
@@ -54,7 +55,7 @@ public sealed class ChatInfrastructureTests
             .AddLogging()
             .AddSingleton(conversations)
             .AddSingleton(Substitute.For<IChatSearchIndex>())
-            .AddScoped<ChatSideEffectProcessor>()
+            .AddUseCases(typeof(Program).Assembly)
             .BuildServiceProvider();
         var queue = new ChatMessageSideEffectQueue();
         using var worker = new ChatMessageSideEffectWorker(queue, services.GetRequiredService<IServiceScopeFactory>(), publisher,
@@ -121,17 +122,6 @@ public sealed class ChatInfrastructureTests
         await publisher.Received(2).PublishDeadLetterAsync("chat", "key", record.Message.Value, Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
-    /// <summary>Events that send several e-mails are parked at once, because repeating them would mail people twice.</summary>
-    [Theory]
-    [InlineData("ArticleCreatedIntegrationEvent")]
-    public async Task Consumer_does_not_repeat_events_with_partial_effects(string eventType)
-    {
-        var (consumer, publisher, _) = CreateConsumer(failures: 0);
-        var record = Record(JsonSerializer.Serialize(new { eventType, occurredAtUtc = DateTime.UtcNow, payload = "{}" }, JsonSerializerOptions.Web));
-        Assert.Equal(1, await consumer.ProcessAsync(record, default));
-        await publisher.ReceivedWithAnyArgs(1).PublishDeadLetterAsync(default!, default, default!, default!);
-    }
-
     /// <summary>Text that is not an event cannot succeed later, so it is parked after one attempt.</summary>
     [Fact]
     public async Task Consumer_parks_unreadable_records()
@@ -151,7 +141,7 @@ public sealed class ChatInfrastructureTests
             .AddLogging()
             .AddSingleton(conversations)
             .AddSingleton(Substitute.For<IChatSearchIndex>())
-            .AddScoped<ChatSideEffectProcessor>()
+            .AddUseCases(typeof(Program).Assembly)
             .BuildServiceProvider();
         var consumer = new KafkaEventConsumer(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new KafkaOptions()),
             publisher, NullLogger<KafkaEventConsumer>.Instance) { RetryDelay = TimeSpan.Zero };

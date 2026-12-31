@@ -18,13 +18,16 @@ using SocialBackEnd.Infrastructure.cache;
 using SocialBackEnd.Infrastructure.Kafka;
 using StackExchange.Redis;
 using Microsoft.AspNetCore.HttpOverrides;
-using SocialBackEnd.Application.Ports.Inbound.web;
 using SocialBackEnd.Infrastructure.Gemini;
-using SocialBackEnd.Application.Ports.Outbound.LLM;
 using SocialBackEnd.Infrastructure.Minio;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
 using Minio;
-using SocialBackEnd.Application.Ports.Inbound.notification;
+using SocialBackEnd.Application.Features.Articles;
+using SocialBackEnd.Application.Features.Notifications;
+using SocialBackEnd.Application.Ports.Outbound.Moderation;
+using SocialBackEnd.Application.Ports.Outbound.Notifications;
+using SocialBackEnd.Infrastructure.Notifications.Internal;
+using SocialBackEnd.Infrastructure.Outbox;
 using SocialBackEnd.Application.Ports.Inbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Infrastructure.chat;
@@ -49,14 +52,12 @@ public static class ServiceDependencyInjection
         services.Configure<CassandraOptions>(configuration.GetSection(CassandraOptions.SectionName));
 
         services.AddHttpClient<IEmailAccessTokenProvider, OAuth2AccessTokenProvider>();
-        services.AddScoped<IUserPort, UserAdapaterPort>();
         services.AddScoped<IChatPort, ChatAdapter>();
         services.AddScoped<ChatAccessPolicy>();
-        services.AddScoped<ChatSideEffectProcessor>();
         services.AddSingleton<IChatRealtime, SignalRChatRealtime>();
         services.AddSingleton<IChatPresence, RedisChatPresence>();
         services.AddHostedService<ChatPresenceWorker>();
-        services.AddSingleton<IChatOnceGuard, RedisChatOnceGuard>();
+        services.AddSingleton<IOnceGuard, RedisOnceGuard>();
         services.Configure<LiveKitOptions>(configuration.GetSection(LiveKitOptions.SectionName));
         services.AddSingleton<CallRegistry>();
         services.AddSingleton<ChatRateLimiter>();
@@ -66,29 +67,31 @@ public static class ServiceDependencyInjection
         services.AddHostedService<CallTimeoutWorker>();
         services.AddScoped<IEmailPortOut, MailAdapter>();
         services.AddScoped<IEmailNotificationService, NotificationService>();
-        services.AddScoped<INotification, InAppNotificationService>();
+        services.AddScoped<NotificationSender>();
+        services.AddSingleton<INotificationRealtime, SignalRNotificationRealtime>();
+        services.AddScoped<ArticleMapper>();
         services.AddSingleton<IApplicationEventPublisher, KafkaEventPublisher>();
-        services.AddHostedService<KafkaEventConsumer>();
-        services.AddHostedService<KafkaCdcConsumer>();
+        // Registered by hand: AddHostedService keeps only one instance per class.
+        foreach (var lane in Enum.GetValues<KafkaLane>())
+            services.AddSingleton<IHostedService>(sp => ActivatorUtilities.CreateInstance<KafkaEventConsumer>(sp, lane));
+        services.AddScoped<EfEventOutbox>();
+        services.AddScoped<IEventOutbox>(sp => sp.GetRequiredService<EfEventOutbox>());
+        services.AddHostedService<OutboxRelayWorker>();
         // Nhúng param vào template renderer để gửi mail 
         services.AddScoped<IEmailTemplateRenderer<WelcomeEmailModel>, WellcomeEmailRenderer>();
         services.AddScoped<IEmailTemplateRenderer<ForgetPasswordEmailModel>, ForgetPasswordEmailRenderer>();
         services.AddScoped<IEmailTemplateRenderer<NotificationArticleCreate>, NotificationArticleCreateRenderer>();
         // Xử lý cho jwt & authentication 
         services.AddScoped<ITokenService, JwtTokenService>();
-        services.AddScoped<IUserAuthenticationService, UserAuthenticationService>();
-        services.AddScoped<IAuthenticationPort, AuthenticationAdapter>();
+        services.AddSingleton<ILoginAttemptLimiter, RedisLoginAttemptLimiter>();
         // Nhúng LLM SDK vào hệ thống
         services.AddSingleton<IGeminiClientRouter, GeminiClientRouter>();
-        services.AddScoped<IGeminiPort, GeminiAdapter>();
-        services.AddScoped<IGeminiArticlePort, GeminiArticleAdapter>();
+        if (configuration.GetValue("Moderation:Enabled", true)) services.AddScoped<IContentModerator, GeminiContentModerator>();
+        else services.AddSingleton<IContentModerator, DisabledContentModerator>();
 
         services.AddScoped<IPasswordHashService, Argon2PasswordHashService>();
         services.AddScoped<IEntityMediaStorageService, MinioEntityMediaStorageService>();
-        services.AddScoped<IEntityMediaLocalStorageService, LocalEntityMediaStorageService>();
-        services.AddScoped<IMigrationsStorageFileHandler, MigrationsStorageFileHandler>();
         services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
-        services.AddScoped<IArticlePort, ArticleAdapterPort>();
         services.AddScoped<ICacheInternal, CacheAdapter>();
         services.AddSingleton<ICassandraSessionProvider, CassandraSessionProvider>();
         services.AddSingleton<IChatMessageStore, CassandraChatMessageStore>();

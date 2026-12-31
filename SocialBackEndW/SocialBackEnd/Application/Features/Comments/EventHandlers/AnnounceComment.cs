@@ -1,0 +1,42 @@
+using SocialBackEnd.Common.Events;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Notifications;
+using SocialBackEnd.Application.Ports.Outbound.Notifications;
+using SocialBackEnd.Common.Constants;
+using SocialBackEnd.Domain.Enums;
+
+namespace SocialBackEnd.Application.Features.Comments.EventHandlers;
+
+/// <summary>Tells the people concerned about a new comment and shows it to everyone reading the article.</summary>
+public sealed class AnnounceComment(NotificationSender notifications, INotificationRealtime realtime) : IntegrationEventHandler<CommentCreatedIntegrationEvent>
+{
+    /// <inheritdoc />
+    public override async Task HandleAsync(CommentCreatedIntegrationEvent comment, CancellationToken cancellationToken)
+    {
+        // Someone who wrote both the article and the parent comment is told once, about the reply.
+        var repliedToUserId = comment.ParentCommentAuthorId;
+        if (repliedToUserId is { } parentAuthorId && parentAuthorId != comment.CommentAuthorId)
+        {
+            await notifications.SendAsync([parentAuthorId], NotificationType.CommentReply, comment.ArticleId, comment.CommentId,
+                string.Format(Constant.ResponseSetencesComment.MessageOfComment, comment.CommentAuthorDisplayName, comment.CommentBody), cancellationToken);
+        }
+
+        if (comment.ArticleAuthorId != comment.CommentAuthorId && comment.ArticleAuthorId != repliedToUserId)
+        {
+            await notifications.SendAsync([comment.ArticleAuthorId], NotificationType.ArticleComment, comment.ArticleId, comment.CommentId,
+                string.Format(Constant.ResponseSetencesComment.MessageOfArticle, comment.CommentAuthorDisplayName, comment.CommentBody), cancellationToken);
+        }
+
+        await realtime.SendToPostAsync(comment.ArticleId, NotificationEvents.CommentCreated, new
+        {
+            id = comment.CommentId,
+            postId = comment.ArticleId,
+            authorId = comment.CommentAuthorId,
+            authorDisplayName = comment.CommentAuthorDisplayName,
+            authorAvatarUrl = comment.CommentAuthorAvatarUrl,
+            body = comment.CommentBody,
+            attachments = Array.Empty<string>(),
+            createdAtUtc = comment.CreateDate
+        }, cancellationToken);
+    }
+}

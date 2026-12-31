@@ -1,19 +1,21 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using SocialBackEnd.Application.Ports.Inbound.notification;
+using Microsoft.AspNetCore.Mvc;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Notifications.Commands;
+using SocialBackEnd.Application.Features.Notifications.Queries;
+using SocialBackEnd.Common.DTOs.Notification;
 
 namespace SocialBackEnd.Infrastructure.Notifications.Internal;
 
 [Authorize]
 public class NotificationHub : Hub
 {
-    private readonly INotification _notificationService;
     private readonly ILogger<NotificationHub> _logger;
 
-    public NotificationHub(INotification notificationService, ILogger<NotificationHub> logger)
+    public NotificationHub(ILogger<NotificationHub> logger)
     {
-        _notificationService = notificationService ?? throw new ArgumentNullException(nameof(notificationService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -45,14 +47,16 @@ public class NotificationHub : Hub
         await base.OnDisconnectedAsync(exception);
     }
 
-    public Task<IReadOnlyList<Common.DTOs.Notification.NotificationDto>> GetMyNotifications()
-        => _notificationService.GetNotificationsAsync(GetRequiredUserId(), Context.ConnectionAborted);
+    public Task<IReadOnlyList<NotificationDto>> GetMyNotifications(
+        [FromServices] IQueryHandler<GetNotificationsQuery, IReadOnlyList<NotificationDto>> handler)
+        => handler.HandleAsync(new GetNotificationsQuery(GetRequiredUserId()), Context.ConnectionAborted);
 
-    public Task<IReadOnlyList<int>> MarkNotificationAsRead(List<int> notificationIds)
-        => _notificationService.MarkAsReadAsync(GetRequiredUserId(), notificationIds, Context.ConnectionAborted);
+    public Task<IReadOnlyList<int>> MarkNotificationAsRead(
+        List<int> notificationIds, [FromServices] ICommandHandler<MarkNotificationsReadCommand, IReadOnlyList<int>> handler)
+        => handler.HandleAsync(new MarkNotificationsReadCommand(GetRequiredUserId(), notificationIds), Context.ConnectionAborted);
 
-    public Task ClearMyNotifications()
-        => _notificationService.ClearAsync(GetRequiredUserId(), Context.ConnectionAborted);
+    public Task ClearMyNotifications([FromServices] ICommandHandler<ClearNotificationsCommand, Unit> handler)
+        => handler.HandleAsync(new ClearNotificationsCommand(GetRequiredUserId()), Context.ConnectionAborted);
 
     public Task JoinPostGroup(int postId)
     {

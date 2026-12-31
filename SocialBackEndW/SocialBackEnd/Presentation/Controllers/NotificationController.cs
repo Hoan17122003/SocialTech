@@ -1,33 +1,21 @@
-
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using SocialBackEnd.Application.Ports.Inbound.notification;
+using SocialBackEnd.Application.Abstractions;
+using SocialBackEnd.Application.Features.Notifications.Commands;
+using SocialBackEnd.Presentation.Extensions;
 
 namespace SocialBackEnd.Presentation.Controllers;
 
 [Authorize]
-public class NotificationController : ControllerBase
+public sealed class NotificationController : ControllerBase
 {
-    private readonly INotification _notificationService;
-
-    public NotificationController(INotification notificationService)
-    {
-        _notificationService = notificationService;
-    }
-
-
     [HttpPost("mark-as-read")]
-    public async Task<IActionResult> MarkAsRead([FromForm] NotificationMarkAsReadRequest request)
+    public async Task<IActionResult> MarkAsRead(
+        [FromForm] NotificationMarkAsReadRequest request,
+        [FromServices] ICommandHandler<MarkNotificationsReadCommand, IReadOnlyList<int>> handler,
+        CancellationToken cancellationToken)
     {
-        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!int.TryParse(userIdClaim, out var userId))
-        {
-            return Unauthorized("Token không chứa user id hợp lệ.");
-        }
-
-        await _notificationService.MarkAsReadAsync(userId, request.NotificationIds, HttpContext.RequestAborted);
+        await handler.HandleAsync(new MarkNotificationsReadCommand(User.GetUserId(), request.NotificationIds), cancellationToken);
         return Ok();
     }
-
 }

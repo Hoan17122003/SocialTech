@@ -1,4 +1,3 @@
-using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -11,7 +10,6 @@ namespace SocialBackEnd.Infrastructure.Security;
 
 public sealed class JwtTokenService : ITokenService
 {
-
     private readonly JwtOptions _options;
 
     public JwtTokenService(IOptions<JwtOptions> options)
@@ -19,68 +17,71 @@ public sealed class JwtTokenService : ITokenService
         _options = options.Value;
     }
 
-    public string CreateAccessToken(UserIdentity user)
+    // A different audience per purpose: the bearer handler then refuses a one-day refresh token as an access token.
+    private string RefreshAudience => $"{_options.Audience}/refresh";
+
+    /// <inheritdoc />
+    public string CreateAccessToken(UserIdentity user) => Create(user, _options.Audience, _options.AccessTokenMinutes);
+
+    /// <inheritdoc />
+    public string CreateRefreshToken(UserIdentity user) => Create(user, RefreshAudience, _options.RefreshTokenMinutes);
+
+    /// <inheritdoc />
+    public TokenContent? ReadAccessToken(string token) => Read(token, _options.Audience, validateLifetime: false);
+
+    /// <inheritdoc />
+    public TokenContent? ReadRefreshToken(string token) => Read(token, RefreshAudience, validateLifetime: true);
+
+    private SymmetricSecurityKey Key => new(Encoding.UTF8.GetBytes(_options.SecretKey));
+
+    /// <summary>Signs a token with the user's claims for one purpose.</summary>
+    private string Create(UserIdentity user, string audience, int lifetimeMinutes)
     {
         var claims = new List<Claim>
         {
-            new (JwtRegisteredClaimNames.Sub, user.UserId),
-            new (JwtRegisteredClaimNames.Email, user.Email),
-            new (ClaimTypes.NameIdentifier, user.UserId),
-            new (ClaimTypes.Email, user.Email)
+            // Makes two tokens of the same user and second different, so each device has its own session.
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(JwtRegisteredClaimNames.Sub, user.UserId),
+            new(JwtRegisteredClaimNames.Email, user.Email),
+            new(ClaimTypes.NameIdentifier, user.UserId),
+            new(ClaimTypes.Email, user.Email)
         };
+        claims.AddRange(user.Roles.Select(role => new Claim(ClaimTypes.Role, role.ToString())));
+        claims.AddRange(user.Permissions.Select(permission => new Claim("permission", permission)));
 
-        foreach (var role in user.Roles)
-        {
-            claims.Add(new Claim(ClaimTypes.Role, role.ToString()));
-        }
-
-        foreach (var permission in user.Permissions)
-        {
-            claims.Add(new Claim("permission", permission));
-        }
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SecretKey));
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var token = new JwtSecurityToken(
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             issuer: _options.Issuer,
-            audience: _options.Audience,
+            audience: audience,
             claims: claims,
-             expires: DateTime.UtcNow.AddMinutes(_options.AccessTokenMinutes),
-            signingCredentials: credentials);
-        return new JwtSecurityTokenHandler().WriteToken(token);
+            expires: DateTime.UtcNow.AddMinutes(lifetimeMinutes),
+            signingCredentials: new SigningCredentials(Key, SecurityAlgorithms.HmacSha256)));
     }
 
-    public string CreateRefreshToken(UserIdentity user)
+    /// <summary>Validates a token and maps its claims back. Every kind of bad token gives null.</summary>
+    private TokenContent? Read(string token, string audience, bool validateLifetime)
     {
-        var claims = new List<Claim>
+        try
         {
-            new (JwtRegisteredClaimNames.Sub, user.UserId),
-            new (JwtRegisteredClaimNames.Email, user.Email),
-            new (ClaimTypes.NameIdentifier, user.UserId),
-            new (ClaimTypes.Email, user.Email)
-        };
-        foreach (var role in user.Roles)
-        {
-            claims.Add(new Claim(ClaimTypes.Role, role.ToString()));
+            var principal = new JwtSecurityTokenHandler().ValidateToken(token, new TokenValidationParameters
+            {
+                ValidateLifetime = validateLifetime,
+                ValidIssuer = _options.Issuer,
+                ValidAudience = audience,
+                IssuerSigningKey = Key,
+                ClockSkew = TimeSpan.Zero
+            }, out var validated);
+
+            return new TokenContent(
+                new UserIdentity(
+                    principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new SecurityTokenException("Missing user id claim."),
+                    principal.FindFirstValue(ClaimTypes.Email) ?? throw new SecurityTokenException("Missing email claim."),
+                    principal.FindAll(ClaimTypes.Role).Select(x => Enum.Parse<UserRole>(x.Value, ignoreCase: true)).ToArray(),
+                    principal.FindAll("permission").Select(x => x.Value).ToArray()),
+                validated.ValidTo);
         }
-
-        foreach (var permission in user.Permissions)
+        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
         {
-            claims.Add(new Claim("permission", permission));
+            return null;
         }
-
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SecretKey));
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var token = new JwtSecurityToken(
-            issuer: _options.Issuer,
-            audience: _options.Audience,
-            claims: claims,
-             expires: DateTime.UtcNow.AddMinutes(_options.RefreshTokenMinutes),
-            signingCredentials: credentials);
-        return new JwtSecurityTokenHandler().WriteToken(token);
     }
-
 }

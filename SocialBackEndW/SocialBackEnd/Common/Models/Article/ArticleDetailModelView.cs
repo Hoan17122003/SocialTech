@@ -13,4 +13,7 @@ public record ArticleDetailModelView
     public int CountReact { get; init; } = 0;
     public Guid PublicIdAuthor { get; init; }
     public string AvatarAuthor { get; init; }
+
+    /// <summary>Name of the PostStatus, so the author sees that an article is still being checked.</summary>
+    public string Status { get; init; }
 }

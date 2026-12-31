@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using SocialBackEnd.Application.Ports.Outbound;
 using SocialBackEnd.Application.Ports.Outbound.Call;
 using SocialBackEnd.Application.Ports.Outbound.Chat;
 using SocialBackEnd.Application.Ports.Outbound.Minio;
@@ -130,7 +131,7 @@ public sealed class InMemoryPresence : IChatPresence
                 userIds.Distinct().ToDictionary(id => id, id => new ChatPresenceState(Online.Contains(id), DateTimeOffset.UnixEpoch)));
 }
 
-public sealed class InMemoryOnceGuard : IChatOnceGuard
+public sealed class InMemoryOnceGuard : IOnceGuard
 {
     public Dictionary<string, string> Values { get; } = [];
 

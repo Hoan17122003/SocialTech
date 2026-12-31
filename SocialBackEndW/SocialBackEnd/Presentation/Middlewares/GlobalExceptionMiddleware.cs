@@ -66,6 +66,12 @@ public sealed class GlobalExceptionMiddleware
             TooManyRequestsException tooManyRequestsException => (
                 HttpStatusCode.TooManyRequests,
                 ApiResponse<object>.Fail(tooManyRequestsException.Message)),
+            UnauthorizedException unauthorizedException => (
+                HttpStatusCode.Unauthorized,
+                ApiResponse<object>.Fail(unauthorizedException.Message)),
+            ForbiddenException forbiddenException => (
+                HttpStatusCode.Forbidden,
+                ApiResponse<object>.Fail(forbiddenException.Message)),
             UnauthorizedAccessException unauthorizedAccessException => (
                 HttpStatusCode.Forbidden,
                 ApiResponse<object>.Fail(unauthorizedAccessException.Message)),

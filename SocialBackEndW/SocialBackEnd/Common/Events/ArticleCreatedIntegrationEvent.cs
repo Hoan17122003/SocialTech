@@ -1,18 +1,7 @@
 namespace SocialBackEnd.Common.Events;
 
-public sealed record ArticleCreatedIntegrationEvent
-{
-    public int ArticleId { get; init; }
-    public int AuthorId { get; init; }
-    public string NameAuthor { get; init; }
-    public string AvatarAuthor { get; set; }
-    public string Title { get; init; }
-    public int? CommunityId { get; init; }
-    public string LinkArticle { get; init; }
-    public string LinkProfileAuthor { get; init; }
-    public string Thumbnail { get; set; }
-    public string SubContent { get; init; }
-    public List<int> FollowerUserIds { get; init; } = [];
-    public List<string> EmailUserFollow { get; init; }
-    public DateTime CreateDate { get; init; }
-}
+/// <summary>
+/// An article became visible for the first time. Carries only the id: consumers read what they need, so the event stays
+/// small and holds no personal data. Older events with more fields can still be read.
+/// </summary>
+public sealed record ArticleCreatedIntegrationEvent(int ArticleId);

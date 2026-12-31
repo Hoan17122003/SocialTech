@@ -6,5 +6,6 @@ public enum NotificationType
     General = 0,
     ArticlePublished = 1,
     ArticleComment = 2,
-    CommentReply = 3
+    CommentReply = 3,
+    ContentRejected = 4
 }

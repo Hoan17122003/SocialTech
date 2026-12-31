@@ -1,30 +1,23 @@
-using Microsoft.AspNetCore.Http;
 using SocialBackEnd.Common.Models.Storage;
 
 namespace SocialBackEnd.Application.Ports.Outbound;
 
+/// <summary>Public media of profiles, articles and comments. The database stores object keys, never links, because links expire.</summary>
 public interface IEntityMediaStorageService
 {
-    Task<string> SaveUserProfileImageAsync(
-        int userId,
-        IFormFile file,
-        string? currentFilePath = null,
-        CancellationToken cancellationToken = default);
+    /// <summary>Stores a profile image and returns its object key.</summary>
+    /// <exception cref="ArgumentException">The file type is not allowed.</exception>
+    Task<string> SaveUserProfileImageAsync(int userId, IFormFile file, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<StoredMediaFile>> SavePostAttachmentsAsync(
-        int postId,
-        IEnumerable<IFormFile> files,
-        CancellationToken cancellationToken = default);
-    Task SyncAttachmentData(
-       int postId,
-       IEnumerable<IFormFile> files,
-       CancellationToken cancellationToken = default);  
+    /// <summary>Stores the files under one new folder below the given area. When one fails, the ones before it are removed again.</summary>
+    /// <exception cref="ArgumentException">A file type is not allowed; nothing is stored.</exception>
+    Task<IReadOnlyList<StoredMediaFile>> SaveAttachmentsAsync(string area, IReadOnlyCollection<IFormFile> files, CancellationToken cancellationToken = default);
 
-    Task DeleteFilesAsync(
-        IEnumerable<string> filePaths,
-        CancellationToken cancellationToken = default);
+    /// <summary>Deletes files. Failures are logged and not thrown: a leftover file must not fail the use case.</summary>
+    Task DeleteFilesAsync(IEnumerable<string> objectKeys);
 
-    bool FileExists(string? filePath);
+    Task<bool> FileExistsAsync(string objectKey, CancellationToken cancellationToken = default);
 
-    string GetAbsolutePathImageEcomsystem(string path);
+    /// <summary>Returns a temporary link, or an empty text when there is no file.</summary>
+    Task<string> GetUrlAsync(string? objectKey);
 }
