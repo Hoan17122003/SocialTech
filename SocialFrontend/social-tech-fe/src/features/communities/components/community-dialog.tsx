@@ -11,14 +11,16 @@ import type { Community, CommunityInput } from '../communities-api';
 type CommunityDialogProps = {
     /** Missing for a new one. */
     community?: Community;
+    rules?: string[];
     onSave: (input: CommunityInput) => Promise<void>;
     onClose: () => void;
 };
 
 /** Form for a new community or for changing an existing one. */
-export function CommunityDialog({ community, onSave, onClose }: CommunityDialogProps) {
+export function CommunityDialog({ community, rules, onSave, onClose }: CommunityDialogProps) {
     const [name, setName] = useState(community?.name ?? '');
     const [description, setDescription] = useState(community?.description ?? '');
+    const [rulesText, setRulesText] = useState(rules?.join('\n') ?? '');
     const [isPrivate, setIsPrivate] = useState(community?.isPrivate ?? false);
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -35,7 +37,7 @@ export function CommunityDialog({ community, onSave, onClose }: CommunityDialogP
         setError(null);
         setIsSaving(true);
         try {
-            await onSave({ name: name.trim(), description: description.trim(), isPrivate });
+            await onSave({ name: name.trim(), description: description.trim(), isPrivate, rules: rulesText.split('\n') });
         } catch (cause) {
             setError(cause instanceof ApiError ? cause.message : 'Không lưu được. Vui lòng thử lại.');
             setIsSaving(false);
@@ -62,6 +64,10 @@ export function CommunityDialog({ community, onSave, onClose }: CommunityDialogP
                         value={description}
                         onChange={(event) => setDescription(event.target.value)}
                     />
+                </label>
+                <label className="block space-y-1.5">
+                    <span>Nội quy (mỗi dòng một điều, tối đa 20 điều)</span>
+                    <Textarea value={rulesText} onChange={(event) => setRulesText(event.target.value)} />
                 </label>
                 <label className="flex items-start gap-3">
                     <input

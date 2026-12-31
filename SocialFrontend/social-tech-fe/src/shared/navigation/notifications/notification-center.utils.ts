@@ -30,6 +30,7 @@ const PEOPLE_TITLES: Record<string, string> = {
     FollowAccepted: 'Yêu cầu theo dõi được chấp nhận',
     CommunityRequest: 'Yêu cầu tham gia cộng đồng',
     CommunityAccepted: 'Đã vào cộng đồng',
+    CommunityRole: 'Vai trò mới trong cộng đồng',
 };
 
 function createNotificationId(value?: string | number) {
@@ -69,8 +70,7 @@ export function toNotificationItem(payload: SignalRNotificationPayload): Notific
             isRead: Boolean(payload.isRead),
             type: 'info',
             // Requests are answered on the own profile.
-            // shortcut: the list, not the community, because notifications do not store its id; add a column when owners have many.
-            href: payload.type.startsWith('Community') ? '/communities' : payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
+            href: payload.communityId ? `/communities/${payload.communityId}` : payload.type === 'FollowRequest' || !payload.actorPublicId ? '/profile' : `/profile/${payload.actorPublicId}`,
         };
     }
 

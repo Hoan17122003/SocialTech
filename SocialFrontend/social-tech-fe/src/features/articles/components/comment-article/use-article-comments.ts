@@ -6,6 +6,7 @@ import {
     type CommentOfArticleModelView,
     type RealtimeCommentPayload,
     type RequestWriteComment,
+    type RestrictedCommentPayload,
 } from '@/features/articles/contracts';
 import type { UserProfile } from '@/features/users/contracts';
 import { usersApi } from '@/features/users/users-api';
@@ -115,16 +116,30 @@ export function useArticleComments(articleId: number) {
     useEffect(() => {
         const connection = createNotificationHubConnection();
         let isDisposed = false;
-        connection.on('commentCreated', (payload: RealtimeCommentPayload) => {
+        connection.on('commentCreated', (payload: RealtimeCommentPayload | RestrictedCommentPayload) => {
             if (payload.postId !== articleId) return;
-            const incoming = fromRealtime(payload);
+            if (!payload.isRestricted) {
+                show(fromRealtime(payload));
+                return;
+            }
+            // Not everyone may read this article, so the server checks again whether this user still may.
+            articlesApi
+                .getComments(articleId, { page: 1, limit: PAGE_SIZE })
+                .then(({ data }) => {
+                    const comment = data?.find((x) => x.id === payload.id);
+                    if (comment && !isDisposed) show(fromApi(comment));
+                })
+                .catch((err) => console.warn(`A new comment of article ${articleId} could not be loaded.`, err));
+        });
+
+        function show(incoming: ArticleComment) {
             setComments((current) =>
                 current.some((x) => x.id === incoming.id)
                     ? // The own comment passed the check. It keeps its attachments, which the event does not carry.
                       current.map((x) => (x.id === incoming.id ? { ...x, isPending: false } : x))
                     : [incoming, ...current],
             );
-        });
+        }
 
         async function start() {
             try {

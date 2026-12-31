@@ -14,9 +14,10 @@ import { communitiesApi, type Community } from '../communities-api';
 import { CommunityDialog } from './community-dialog';
 import { CommunityMembers } from './community-members';
 
-/** One community: what it is about, joining and leaving, its articles, and for the owner its management. */
+/** One community: what it is about, joining and leaving, its articles, and for managers its members. */
 export function CommunityPage({ communityId }: { communityId: number }) {
     const [community, setCommunity] = useState<Community | null>(null);
+    const [rules, setRules] = useState<string[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
@@ -25,10 +26,12 @@ export function CommunityPage({ communityId }: { communityId: number }) {
 
     useEffect(() => {
         let isMounted = true;
-        communitiesApi
-            .get(communityId)
-            .then(({ data }) => {
-                if (isMounted) setCommunity(data);
+        // Together, because the edit form would delete rules that are not loaded yet.
+        Promise.all([communitiesApi.get(communityId), communitiesApi.getRules(communityId)])
+            .then(([{ data }, loaded]) => {
+                if (!isMounted) return;
+                setCommunity(data);
+                setRules(loaded.data ?? []);
             })
             .catch((cause) => {
                 if (isMounted) setError(cause instanceof ApiError ? cause.message : 'Không tải được cộng đồng.');
@@ -84,6 +87,16 @@ export function CommunityPage({ communityId }: { communityId: number }) {
                 {community.description && (
                     <p className="whitespace-pre-wrap break-words text-sm leading-7">{community.description}</p>
                 )}
+                {rules.length > 0 && (
+                    <div className="text-sm">
+                        <h2 className="font-bold">Nội quy</h2>
+                        <ol className="mt-2 list-decimal space-y-1 break-words pl-5">
+                            {rules.map((rule, index) => (
+                                <li key={index}>{rule}</li>
+                            ))}
+                        </ol>
+                    </div>
+                )}
                 <div className="flex flex-wrap items-center gap-3">
                     {community.isMember && (
                         <Link
@@ -129,6 +142,7 @@ export function CommunityPage({ communityId }: { communityId: number }) {
             {isEditing && (
                 <CommunityDialog
                     community={community}
+                    rules={rules}
                     onClose={() => setIsEditing(false)}
                     onSave={async (input) => {
                         await communitiesApi.update(communityId, input);
@@ -137,8 +151,12 @@ export function CommunityPage({ communityId }: { communityId: number }) {
                     }}
                 />
             )}
-            {community.isOwner && (
-                <CommunityMembers communityId={communityId} onChanged={() => setVersion((x) => x + 1)} />
+            {community.canManage && (
+                <CommunityMembers
+                    communityId={communityId}
+                    isOwner={community.isOwner}
+                    onChanged={() => setVersion((x) => x + 1)}
+                />
             )}
             {canRead ? (
                 <NewComposer communityId={communityId} />
@@ -147,7 +165,7 @@ export function CommunityPage({ communityId }: { communityId: number }) {
                     title="Đây là cộng đồng kín"
                     description={
                         community.isPending
-                            ? 'Yêu cầu của bạn đang chờ người tạo cộng đồng duyệt.'
+                            ? 'Yêu cầu của bạn đang chờ người quản lý duyệt.'
                             : 'Chỉ thành viên đọc được bài viết. Hãy xin tham gia để xem.'
                     }
                 />

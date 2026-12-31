@@ -9,17 +9,20 @@ export type Community = {
     description: string | null;
     memberCount: number;
     isMember: boolean;
-    /** The creator manages it and cannot leave. */
+    /** Cannot leave before handing it over. */
     isOwner: boolean;
+    /** The owner or a moderator: decides about members. */
+    canManage: boolean;
     /** Only members read the articles. */
     isPrivate: boolean;
     /** Asked to join, no answer yet. */
     isPending: boolean;
 };
 
-export type CommunityInput = Pick<Community, 'name' | 'isPrivate'> & { description: string };
+export type CommunityInput = Pick<Community, 'name' | 'isPrivate'> & { description: string; rules: string[] };
+export type CommunityMember = UserSummary & { isModerator: boolean };
 export type MemberStatus = 'PendingApproval' | 'Active' | 'Banned';
-export type MemberDecision = 'accept' | 'decline' | 'ban' | 'unban';
+export type MemberDecision = 'accept' | 'decline' | 'ban' | 'unban' | 'promote' | 'demote' | 'makeowner';
 
 export const communitiesApi = {
     /** The user's own come first. */
@@ -31,6 +34,9 @@ export const communitiesApi = {
     get(id: number) {
         return httpClient.get<ApiResponse<Community>>(`/api/Community/${id}`);
     },
+    getRules(id: number) {
+        return httpClient.get<ApiResponse<string[]>>(`/api/Community/${id}/rules`, { showGlobalLoading: false });
+    },
     create(input: CommunityInput) {
         return httpClient.post<ApiResponse<number>>('/api/Community', input);
     },
@@ -40,9 +46,9 @@ export const communitiesApi = {
     remove(id: number) {
         return httpClient.delete(`/api/Community/${id}`);
     },
-    /** For the owner only. */
+    /** For managers only. */
     getMembers(id: number, params: { status: MemberStatus; page: number; limit: number }) {
-        return httpClient.get<ApiResponse<UserSummary[]>>(`/api/Community/${id}/members${toQueryString(params)}`, {
+        return httpClient.get<ApiResponse<CommunityMember[]>>(`/api/Community/${id}/members${toQueryString(params)}`, {
             showGlobalLoading: false,
         });
     },

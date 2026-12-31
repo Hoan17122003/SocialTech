@@ -3,34 +3,59 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ApiError } from '@/common/types/api';
-import type { UserSummary } from '@/features/users/contracts';
 import { Button } from '@/shared/ui/button';
 import { FormMessage } from '@/shared/ui/form-message';
-import { communitiesApi, type MemberDecision, type MemberStatus } from '../communities-api';
+import { communitiesApi, type CommunityMember, type MemberDecision, type MemberStatus } from '../communities-api';
 
 const PAGE_SIZE = 20;
 
-const LISTS: { status: MemberStatus; title: string; actions: { decision: MemberDecision; label: string }[] }[] = [
-    {
-        status: 'PendingApproval',
-        title: 'Yêu cầu tham gia',
-        actions: [
-            { decision: 'accept', label: 'Đồng ý' },
-            { decision: 'decline', label: 'Từ chối' },
-        ],
-    },
-    { status: 'Active', title: 'Thành viên', actions: [{ decision: 'ban', label: 'Cấm' }] },
-    { status: 'Banned', title: 'Người bị cấm', actions: [{ decision: 'unban', label: 'Bỏ cấm' }] },
+const LISTS: { status: MemberStatus; title: string }[] = [
+    { status: 'PendingApproval', title: 'Yêu cầu tham gia' },
+    { status: 'Active', title: 'Thành viên' },
+    { status: 'Banned', title: 'Người bị cấm' },
 ];
 
-/** For the owner: who wants to join, who is a member and who is banned. Empty lists are not shown. */
-export function CommunityMembers({ communityId, onChanged }: { communityId: number; onChanged: () => void }) {
+const LABELS: Record<MemberDecision, string> = {
+    accept: 'Đồng ý',
+    decline: 'Từ chối',
+    ban: 'Cấm',
+    unban: 'Bỏ cấm',
+    promote: 'Đặt làm quản lý',
+    demote: 'Thôi quản lý',
+    makeowner: 'Chuyển quyền sở hữu',
+};
+
+/** Asked before decisions that are hard to take back. */
+const QUESTIONS: Partial<Record<MemberDecision, (name: string) => string>> = {
+    ban: (name) => `Cấm ${name}? Người này sẽ không đăng bài, bình luận hay tham gia lại được.`,
+    makeowner: (name) => `Chuyển cộng đồng cho ${name}? Bạn sẽ chỉ còn là quản lý và không tự lấy lại được.`,
+};
+
+/** What this manager may decide about the person. The server checks it again. */
+function actionsFor(status: MemberStatus, person: CommunityMember, isOwner: boolean): MemberDecision[] {
+    if (status === 'PendingApproval') return ['accept', 'decline'];
+    if (status === 'Banned') return ['unban'];
+    if (!isOwner) return person.isModerator ? [] : ['ban'];
+    return [person.isModerator ? 'demote' : 'promote', 'makeowner', 'ban'];
+}
+
+/** For managers: who wants to join, who is a member and who is banned. Empty lists are not shown. */
+export function CommunityMembers({
+    communityId,
+    isOwner,
+    onChanged,
+}: {
+    communityId: number;
+    isOwner: boolean;
+    onChanged: () => void;
+}) {
     // A decision moves someone from one list to another, so all of them load again.
     const [version, setVersion] = useState(0);
     return LISTS.map((list) => (
         <MemberList
             key={`${list.status}-${version}`}
             communityId={communityId}
+            isOwner={isOwner}
             {...list}
             onDecided={() => {
                 setVersion((current) => current + 1);
@@ -40,10 +65,10 @@ export function CommunityMembers({ communityId, onChanged }: { communityId: numb
     ));
 }
 
-type MemberListProps = (typeof LISTS)[number] & { communityId: number; onDecided: () => void };
+type MemberListProps = (typeof LISTS)[number] & { communityId: number; isOwner: boolean; onDecided: () => void };
 
-function MemberList({ communityId, status, title, actions, onDecided }: MemberListProps) {
-    const [people, setPeople] = useState<UserSummary[]>([]);
+function MemberList({ communityId, isOwner, status, title, onDecided }: MemberListProps) {
+    const [people, setPeople] = useState<CommunityMember[]>([]);
     const [page, setPage] = useState({ number: 1 });
     const [hasMore, setHasMore] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -74,12 +99,9 @@ function MemberList({ communityId, status, title, actions, onDecided }: MemberLi
         };
     }, [communityId, status, page]);
 
-    async function decide(person: UserSummary, decision: MemberDecision) {
-        if (
-            decision === 'ban' &&
-            !window.confirm(`Cấm ${person.displayName}? Người này sẽ không đăng bài, bình luận hay tham gia lại được.`)
-        )
-            return;
+    async function decide(person: CommunityMember, decision: MemberDecision) {
+        const question = QUESTIONS[decision]?.(person.displayName);
+        if (question && !window.confirm(question)) return;
         setError(null);
         setSavingId(person.publicId);
         try {
@@ -99,24 +121,25 @@ function MemberList({ communityId, status, title, actions, onDecided }: MemberLi
             {error && <FormMessage type="error" message={error} />}
             <ul className="max-h-80 space-y-2 overflow-y-auto">
                 {people.map((person) => (
-                    <li key={person.publicId} className="flex items-center gap-2 text-sm">
+                    <li key={person.publicId} className="flex flex-wrap items-center gap-2 text-sm">
                         <Link
                             href={`/profile/${person.publicId}`}
                             className="mr-auto min-w-0 truncate font-semibold hover:underline"
                         >
                             {person.displayName}
+                            {person.isModerator && <span className="font-normal text-[var(--muted)]"> · Quản lý</span>}
                         </Link>
-                        {actions.map(({ decision, label }) => (
+                        {actionsFor(status, person, isOwner).map((decision) => (
                             <Button
                                 key={decision}
                                 type="button"
                                 variant={decision === 'accept' ? 'primary' : 'secondary'}
                                 className="px-4 py-1.5"
-                                aria-label={`${label} ${person.displayName}`}
+                                aria-label={`${LABELS[decision]} ${person.displayName}`}
                                 disabled={savingId === person.publicId}
                                 onClick={() => void decide(person, decision)}
                             >
-                                {label}
+                                {LABELS[decision]}
                             </Button>
                         ))}
                     </li>

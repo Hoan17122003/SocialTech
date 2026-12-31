@@ -93,9 +93,13 @@ export type CommentView = {
     createdAtUtc: string;
 };
 
+/** Sent instead of the comment when not everyone may read the article: it has to be asked for. */
+export type RestrictedCommentPayload = { id: number; postId: number; isRestricted: true };
+
 export type RealtimeCommentPayload = {
     id: number;
     postId: number;
+    isRestricted?: false;
     authorId: number;
     authorDisplayName: string;
     authorAvatarUrl: string;

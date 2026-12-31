@@ -49,7 +49,9 @@ export const articlesApi = {
             'paganation.limit': paganation.limit,
         });
 
-        return httpClient.get<CommentsOfArticleResponse>(`/api/Article/comment/${articleId}${query}`);
+        return httpClient.get<CommentsOfArticleResponse>(`/api/Article/comment/${articleId}${query}`, {
+            showGlobalLoading: false,
+        });
     },
     comment(articleId: number, payload: RequestWriteComment) {
         const depth = payload.depth ?? (payload.parentCommentId ? 1 : 0);

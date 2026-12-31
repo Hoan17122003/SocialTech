@@ -27,6 +27,7 @@ export type SignalRNotificationPayload = {
     postId?: number | null;
     commentId?: number | null;
     actorPublicId?: string | null;
+    communityId?: number | null;
 };
 
 
